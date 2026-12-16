@@ -585,6 +585,11 @@ class TaskRunner:
             self._released = True
         else:
             self._later_notes.append(text.strip())
+            if self._gated:
+                # An answer about the unfinished words is still being read: stop it, so the
+                # finished words are planned at once. (Waiting for it cost 1.2 s in a real
+                # session: the draft answer's own round trip, and it can only be held back.)
+                self._cut_short = True
         self._new_words()
         return True
 

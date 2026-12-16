@@ -3,7 +3,8 @@
 The event shapes are the ones Claude Code 2.1.348 wrote in a real session (init, stream_event
 deltas, assistant, result with usage, interrupt control_response, the not-signed-in result).
 
-FAKE_CLAUDE_LOG: a file that gets one JSON line per start ({"argv": ...}) and per input line.
+FAKE_CLAUDE_LOG: a file that gets one JSON line per start ({"argv": ...}) and per input line,
+each with the "pid" of the process that wrote it.
 FAKE_CLAUDE_MODE:
   ok           answer each user message with `say "turn N: <k> images: <first words>"`
   slow         stream 200 short deltas, 20 ms apart; an interrupt stops it
@@ -39,7 +40,7 @@ SID = "fake-session"
 def log(obj: object) -> None:
     if LOG:
         with open(LOG, "a") as f:
-            f.write(json.dumps(obj) + "\n")
+            f.write(json.dumps({**obj, "pid": os.getpid()}) + "\n")
 
 
 def out(obj: dict) -> None:

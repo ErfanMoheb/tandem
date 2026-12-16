@@ -141,7 +141,7 @@ async def check_claude_code(model: str, env: dict[str, str] | None = None) -> di
 
     if cc.find_claude(env) is None:
         return {"ok": False, "reason": "not-installed", "message": cc.NOT_INSTALLED}
-    planner = cc.ClaudeCodePlanner(model, env=env, timeout_s=CLAUDE_CODE_LIMIT_S)
+    planner = cc.ClaudeCodePlanner(model, env=env, timeout_s=CLAUDE_CODE_LIMIT_S, spare=False)
     reasons = {cc.NOT_INSTALLED: "not-installed", cc.NOT_SIGNED_IN: "not-signed-in", cc.LIMIT: "limit"}
     try:
         async with asyncio.timeout(CLAUDE_CODE_LIMIT_S):

@@ -432,3 +432,21 @@ def test_canvas_name_update_is_read_as_an_update_block():
     out = [line for raw in ("canvas rps update", "Tandem.start(2)", "end canvas") for line in b.feed(raw)]
     assert out == ['canvas update "Tandem.start(2)"']
     assert parse_line(out[0]).shape == "update"
+
+
+async def test_finished_words_cut_off_the_answer_about_the_unfinished_ones():
+    """The answer about "open notes and" is still coming when the step ends differently: it is
+    dropped at once and the finished words are planned, not queued behind it (1.2 s live)."""
+    planner = FakePlanner([[(5000, "wait 0\n")], 'done "Typed."\n'])
+    runner, _cam = make(planner, conversation=True)
+    runner.user_speaking = True
+    task = asyncio.create_task(runner.run("open notes and", "t1", draft=True))
+    await until(lambda: len(planner.calls) == 1)
+    said = now_ms()
+    assert runner.close_draft("open notes and type hello")
+    runner.user_speaking = False
+    await until(lambda: len(planner.calls) == 2)
+    assert planner.calls[1].started_ms - said < 1000
+    assert planner.calls[0].cancelled
+    assert "type hello" in user_msgs(planner, 1)[-1].text
+    assert (await asyncio.wait_for(task, 3)).state == "done"

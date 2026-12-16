@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -31,7 +32,8 @@ SYSTEM = ChatMessage("system", "You are Tandem.")
 
 @pytest.fixture
 def fake(tmp_path):
-    """A `claude` program in tmp_path, its log, and the env that selects it."""
+    """A `claude` program in tmp_path, its log, and the env that selects it. Planners are made
+    without the spare process (its start is not in step with the test) unless `spare=True`."""
     binary = tmp_path / "claude"
     binary.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
     binary.chmod(0o755)
@@ -41,15 +43,21 @@ def fake(tmp_path):
         env = {"PATH": "/usr/bin:/bin", "TANDEM_CLAUDE_BIN": str(binary), "FAKE_CLAUDE_MODE": mode,
                "FAKE_CLAUDE_LOG": str(logfile), "FAKE_CLAUDE_STATE": str(tmp_path / "died"),
                "ANTHROPIC_API_KEY": "sk-ant-not-for-claude-code"}
-        return ClaudeCodePlanner(kw.pop("model", "sonnet"), env=env, workdir=str(tmp_path / "work"), **kw)
+        kw.setdefault("spare", False)
+        p = ClaudeCodePlanner(kw.pop("model", "sonnet"), env=env, workdir=str(tmp_path / "work"), **kw)
+        made.append(p)
+        return p
 
     def log() -> list[dict]:
         return [json.loads(line) for line in logfile.read_text().splitlines()] if logfile.exists() else []
 
+    made: list[ClaudeCodePlanner] = []
     (tmp_path / "work").mkdir()
     make.log = log  # type: ignore[attr-defined]
     make.binary = binary  # type: ignore[attr-defined]
-    return make
+    yield make
+    for p in made:
+        p.close()  # (a failed test must not leave processes behind)
 
 
 async def collect(planner, messages) -> str:
@@ -167,6 +175,90 @@ async def test_a_cut_off_answer_is_interrupted_and_the_process_kept(fake):
     assert len(starts(fake.log())) == 1
     assert users(fake.log())[1]["message"]["content"][0]["text"] == "go on"
     await p.aclose()
+
+
+async def until(cond, s: float = 5.0) -> None:
+    for _ in range(int(s / 0.01)):
+        if cond():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition never came true")
+
+
+def running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+async def test_a_spare_process_waits_and_a_conversation_that_does_not_continue_takes_it(fake):
+    p = fake(spare=True)
+    await collect(p, [SYSTEM, ChatMessage("user", "first task")])
+    await until(lambda: len(starts(fake.log())) == 2)  # started after the turn, and idle
+    first, spare = starts(fake.log())
+    assert len(users(fake.log())) == 1
+    same = [a for a in first["argv"] if not a.endswith(".txt")]
+    assert [a for a in spare["argv"] if not a.endswith(".txt")] == same  # same flags
+    system_file = next(a for a in spare["argv"] if a.endswith(".txt"))
+    assert Path(system_file).read_text() == SYSTEM.text  # same system prompt
+    # A new conversation: the spare answers it, with all of it, and another spare is started.
+    conv = [SYSTEM, ChatMessage("user", "second task"), ChatMessage("assistant", "say a"),
+            ChatMessage("user", "and more")]
+    assert "turn 1" in await collect(p, conv)
+    assert users(fake.log())[1]["pid"] == spare["pid"]
+    texts = [b["text"] for b in users(fake.log())[1]["message"]["content"] if b["type"] == "text"]
+    assert "You wrote:\nsay a" in texts and texts[-1] == "and more"
+    await until(lambda: len(starts(fake.log())) == 3)
+    await until(lambda: not running(first["pid"]))  # the old conversation's process was stopped
+    await p.aclose()
+
+
+async def test_a_new_turn_does_not_wait_for_an_answer_still_being_read(fake):
+    """A draft answer nobody closed: the next turn interrupts it, takes the spare at once, and
+    the draft's process stops when its reader is done with it."""
+    p = fake("slow", spare=True)
+    conv = [SYSTEM, ChatMessage("user", "count")]
+    agen = p.stream(conv)
+    await agen.__anext__()
+    await agen.aclose()
+    await until(lambda: len(starts(fake.log())) == 2)
+    old, spare = (e["pid"] for e in starts(fake.log()))
+    conv += [ChatMessage("assistant", "0"), ChatMessage("user", "draft: open the")]
+    draft = p.stream(conv)
+    assert await draft.__anext__() == "0\n"  # it is answering, and nobody closes it
+    conv += [ChatMessage("assistant", "wait 0"), ChatMessage("user", "open the mail")]
+    final = p.stream(conv)
+    assert await asyncio.wait_for(final.__anext__(), 1.0) == "0\n"
+    await final.aclose()
+    log = fake.log()
+    assert users(log)[-1]["pid"] == spare and users(log)[-1]["message"]["content"][-1]["text"] == "open the mail"
+    assert any(e.get("type") == "control_request" and e["pid"] == old for e in log)  # interrupted
+    rest = [c async for c in draft]  # its reader sees it end, without an error
+    assert len(rest) < 199
+    await until(lambda: not running(old))
+    await p.aclose()
+
+
+async def test_stopping_leaves_no_process_behind(fake):
+    p = fake(spare=True)
+    await collect(p, [SYSTEM, ChatMessage("user", "a")])
+    await collect(p, [ChatMessage("system", "You are the talker."), ChatMessage("user", "b")])
+    await until(lambda: len(starts(fake.log())) == 4)  # two conversations, a spare for each
+    await p.aclose()
+    pids = [e["pid"] for e in starts(fake.log())]
+    assert not [pid for pid in pids if running(pid)]
+    assert not p._sessions and not p._spares and not p._refills
+    assert not list(Path(p.workdir).glob("system-*"))  # their system prompt files are gone
+
+
+async def test_a_spare_starting_while_it_stops_is_not_kept(fake):
+    p = fake(spare=True)
+    await collect(p, [SYSTEM, ChatMessage("user", "a")])  # (the spare is starting now)
+    await p.aclose()
+    await asyncio.sleep(0.3)
+    assert not [e["pid"] for e in starts(fake.log()) if running(e["pid"])]
 
 
 async def test_task_cancel_also_interrupts(fake):

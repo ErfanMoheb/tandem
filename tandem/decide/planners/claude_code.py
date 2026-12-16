@@ -19,13 +19,22 @@ prompt), a new process starts and gets the whole history in its first message.
 
 - Usage comes from the turn's `result` event (from the stream events when an answer is cut off).
 - A cut-off answer (aclose()/cancel) sends an `interrupt` control request at once; the next turn
-  waits for that turn's `result` before writing, and starts a new process if it does not come.
+  reads that turn's `result` (2 ms) before writing, or takes the spare if it does not come in
+  0.5 s.
+- A spare process per system prompt is started, idle, after each turn: a conversation that no
+  longer continues (trimmed, a new task) takes it instead of paying Claude Code's start-up.
+- A turn never waits for another: if one is still reading the process (a draft answer nobody
+  closed), it is interrupted and left to stop, and the new turn takes the spare.
 - The process dying before any text: one restart with the full history, then a plain error.
 - No event for `timeout_s`: the process is stopped and a plain error raised.
 - ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_BASE_URL are not passed on, so Claude Code
   uses its own sign-in (the plan), not Tandem's API key.
 - Claude Code adds ~500 tokens of its own context (date, environment) to every conversation.
 - `max_tokens` is not enforced: Claude Code has no per-request limit.
+- Hidden thinking cannot be turned off: at --effort low Sonnet still thinks now and then (one
+  real turn: ~175 hidden tokens, 2.4 s to its first line). With 2.1.348, MAX_THINKING_TOKENS=0,
+  CLAUDE_CODE_DISABLE_THINKING=1 and --settings '{"alwaysThinkingEnabled": false}' all still
+  thought (tried at --effort high). The API planner sends thinking between_tools instead.
 """
 
 from __future__ import annotations
@@ -69,7 +78,9 @@ NOT_INSTALLED = ("Claude Code is not installed on this Mac. Install it from clau
                  "(or set TANDEM_CLAUDE_BIN to the claude program).")
 NOT_SIGNED_IN = "Claude Code is not signed in. Run claude in Terminal, sign in, then try again."
 LIMIT = "Your Claude plan's usage limit is reached for now. Try again later, or choose another planner."
-_DRAIN_S = 5.0  # how long a cut-off answer may take to stop before its process is replaced
+# How long a cut-off answer may take to stop before its process is replaced by the spare. Measured
+# with Claude Code 2.1.348: its `result` comes 2 ms after the interrupt.
+_DRAIN_S = 0.5
 
 _help_cache: dict[str, str] = {}
 
@@ -204,6 +215,8 @@ class _Session:
     head: str = ""  # the start of its first message
     dirty: bool = False  # an answer was cut off: its `result` is still to come
     open_turn: bool = False  # a user message was written and its `result` not read yet
+    busy: bool = False  # a turn is reading its answer
+    orphaned: bool = False  # a newer turn took over: the turn reading it stops it at its end
     stderr: deque[str] = field(default_factory=lambda: deque(maxlen=20))
     model: str = ""  # the model id Claude Code reports
     _ids: itertools.count = field(default_factory=lambda: itertools.count(1))
@@ -277,9 +290,11 @@ class ClaudeCodePlanner(Planner):
         timeout_s: float = 90.0,
         max_sessions: int = 3,
         workdir: str | None = None,
+        spare: bool = True,
     ) -> None:
         """`timeout_s`: the longest wait for any event while answering. `max_sessions`: processes
-        kept at once (one per system prompt: the planner, a talker, a reflection)."""
+        kept at once (one per system prompt: the planner, a talker, a reflection). `spare`: keep
+        an idle process ready for each of them (see the module docstring)."""
         self.model = model or DEFAULT_MODEL
         self.name = name or f"claude-code:{self.model}"
         self.env = dict(os.environ) if env is None else dict(env)
@@ -288,8 +303,11 @@ class ClaudeCodePlanner(Planner):
         self.timeout_s = timeout_s
         self.max_sessions = max_sessions
         self.workdir = workdir
+        self.spare = spare
         self._sessions: dict[str, _Session] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._spares: dict[str, _Session] = {}  # started and idle, one per system prompt in use
+        self._refills: dict[str, asyncio.Task[None]] = {}
+        self._gen = 0  # bumped by close(): a spare started before it is not kept
         self._dead: list[_Session] = []  # stopped, still to be reaped
         self.resolved_model = ""  # what Claude Code reported in its init event
 
@@ -339,36 +357,92 @@ class ClaudeCodePlanner(Planner):
             async for line in s.proc.stderr:
                 s.stderr.append(line.decode("utf-8", "replace").rstrip())
 
-    def _forget(self, key: str) -> None:
+    def _bury(self, s: _Session) -> None:
+        s.kill()
+        self._dead.append(s)
+
+    def _forget(self, key: str, s: _Session | None = None) -> None:
+        """Stop the process of `key` (only if it is still `s`, when given)."""
+        if s is not None and self._sessions.get(key) is not s:
+            return
         s = self._sessions.pop(key, None)
         if s is not None:
-            s.kill()
-            self._dead.append(s)
+            self._bury(s)
+
+    async def _take(self, key: str, system: str) -> _Session:
+        """The spare for this system prompt, else a new process."""
+        spare = self._spares.pop(key, None)
+        if spare is not None and spare.alive:
+            return spare
+        if spare is not None:
+            self._bury(spare)
+        return await self._spawn(system)
+
+    def _refill(self, key: str, system: str) -> None:
+        """Start a spare for `key` in the background, unless there is one or it is starting."""
+        if not self.spare or key in self._spares or key in self._refills or key not in self._sessions:
+            return
+        gen = self._gen
+
+        async def start() -> None:
+            try:
+                s = await self._spawn(system)
+            except Exception as e:  # noqa: BLE001 - the next turn will start one and say why
+                log.debug("claude-code: no spare: %s", e)
+                return
+            finally:
+                self._refills.pop(key, None)
+            if gen != self._gen or key in self._spares or key not in self._sessions:
+                self._bury(s)
+            else:
+                self._spares[key] = s
+
+        self._refills[key] = asyncio.create_task(start())
 
     async def _prepare(self, key: str, system: str, conv: list[ChatMessage]) -> tuple[_Session, list[ChatMessage]]:
         s = self._sessions.get(key)
+        if s is not None and s.busy:
+            # Another turn is still reading it (an answer nobody closed): stop that answer and
+            # leave the process to that turn, which stops it; this one does not wait for it.
+            s.interrupt()
+            s.orphaned = True
+            del self._sessions[key]
+            s = None
         if s is not None and s.alive and s.continues(conv) and (not s.dirty or await s.drain()):
+            s.busy = True
             return s, conv[len(s.roles):]
         if s is not None:
-            self._forget(key)
+            self._forget(key, s)
         while len(self._sessions) >= self.max_sessions:
-            self._forget(next(iter(self._sessions)))  # the oldest
-        s = await self._spawn(system)
+            old = next(iter(self._sessions))  # the oldest
+            self._forget(old)
+            if (spare := self._spares.pop(old, None)) is not None:
+                self._bury(spare)
+        s = await self._take(key, system)
+        s.busy = True
+        if (old_s := self._sessions.get(key)) is not None and old_s is not s:
+            self._forget(key, old_s)  # (another turn started one meanwhile)
         self._sessions[key] = s
         return s, conv
 
     async def aclose(self) -> None:
-        """Stop every process and wait for them to exit."""
-        for key in list(self._sessions):
-            self._forget(key)
+        """Stop every process, the spares too, and wait for them to exit."""
+        self.close()
+        refills = list(self._refills.values())
+        if refills:
+            await asyncio.gather(*refills, return_exceptions=True)
         dead, self._dead = self._dead, []
         for s in dead:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(s.proc.wait(), 5)
 
     def close(self) -> None:
+        self._gen += 1
         for key in list(self._sessions):
             self._forget(key)
+        spares, self._spares = list(self._spares.values()), {}
+        for s in spares:
+            self._bury(s)
 
     # ------------------------------------------------------------ one turn
 
@@ -376,46 +450,48 @@ class ClaudeCodePlanner(Planner):
         system = system_text(messages)
         conv = [m for m in messages if m.role != "system"] or [ChatMessage("user", "(start)")]
         key = hashlib.sha256(system.encode()).hexdigest()
-        lock = self._locks.setdefault(key, asyncio.Lock())
         self.last_usage = None
-        async with lock:
-            for attempt in (0, 1):
-                s, new = await self._prepare(key, system, conv)
-                yielded = False
-                usage: dict[str, Any] = {}
-                try:
-                    s.write({"type": "user", "message": {"role": "user", "content": content_blocks(new)},
-                             "parent_tool_use_id": None, "session_id": ""})
-                    s.open_turn = True
-                    assert s.proc.stdin is not None
-                    await s.proc.stdin.drain()
-                    async with contextlib.aclosing(self._answer(s, usage)) as answer:
-                        async for text in answer:
-                            yielded = True
-                            yield text
-                    return
-                except _Died as e:
-                    self._forget(key)
-                    tail = " | ".join(list(s.stderr)[-3:])
-                    log.warning("claude-code stopped (exit %s) %s", e.args[0] if e.args else "?", tail[:300])
-                    if yielded or attempt:
-                        raise ClaudeCodeError(f"Claude Code stopped while answering (exit code {s.proc.returncode})."
-                                              ) from None
-                except (BrokenPipeError, ConnectionResetError):
-                    self._forget(key)
-                    if yielded or attempt:
-                        raise ClaudeCodeError("Claude Code stopped while answering.") from None
-                except TimeoutError:
-                    self._forget(key)
-                    raise ClaudeCodeError(f"Claude Code did not answer within {self.timeout_s:.0f} s.") from None
-                finally:
-                    if self.last_usage is None:
-                        self.last_usage = _usage(usage) if usage else None
-                    if key in self._sessions and self._sessions[key] is s:
-                        if s.open_turn and s.alive and not s.dirty:
-                            # cut off (aclose/cancel): stop the answer, keep the process
-                            s.interrupt()
-                        s.roles, s.head = [m.role for m in conv] + ["assistant"], _head(conv)
+        for attempt in (0, 1):
+            s, new = await self._prepare(key, system, conv)
+            yielded = False
+            usage: dict[str, Any] = {}
+            try:
+                s.write({"type": "user", "message": {"role": "user", "content": content_blocks(new)},
+                         "parent_tool_use_id": None, "session_id": ""})
+                s.open_turn = True
+                assert s.proc.stdin is not None
+                await s.proc.stdin.drain()
+                async with contextlib.aclosing(self._answer(s, usage)) as answer:
+                    async for text in answer:
+                        yielded = True
+                        yield text
+                return
+            except _Died as e:
+                self._forget(key, s)
+                tail = " | ".join(list(s.stderr)[-3:])
+                log.warning("claude-code stopped (exit %s) %s", e.args[0] if e.args else "?", tail[:300])
+                if yielded or attempt or s.orphaned:
+                    raise ClaudeCodeError(f"Claude Code stopped while answering (exit code {s.proc.returncode})."
+                                          ) from None
+            except (BrokenPipeError, ConnectionResetError):
+                self._forget(key, s)
+                if yielded or attempt or s.orphaned:
+                    raise ClaudeCodeError("Claude Code stopped while answering.") from None
+            except TimeoutError:
+                self._forget(key, s)
+                raise ClaudeCodeError(f"Claude Code did not answer within {self.timeout_s:.0f} s.") from None
+            finally:
+                s.busy = False
+                if self.last_usage is None and not s.orphaned:
+                    self.last_usage = _usage(usage) if usage else None
+                if s.orphaned:
+                    self._bury(s)  # a newer turn has its own process
+                elif self._sessions.get(key) is s:
+                    if s.open_turn and s.alive and not s.dirty:
+                        # cut off (aclose/cancel): stop the answer, keep the process
+                        s.interrupt()
+                    s.roles, s.head = [m.role for m in conv] + ["assistant"], _head(conv)
+                    self._refill(key, system)
 
     async def _answer(self, s: _Session, usage: dict[str, Any]) -> AsyncIterator[str]:
         error = ""
@@ -446,6 +522,8 @@ class ClaudeCodePlanner(Planner):
                 s.model = self.resolved_model = str(ev.get("model") or "")
             elif kind == "result":
                 s.dirty = s.open_turn = False
+                if s.orphaned:
+                    return  # (it was interrupted for a newer turn)
                 if ev.get("is_error") or ev.get("subtype") not in (None, "success"):
                     self.last_usage = _usage(usage) if usage else None
                     raise ClaudeCodeError(explain(ev, error, self.model))
