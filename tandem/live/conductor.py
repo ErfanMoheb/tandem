@@ -63,6 +63,9 @@ _ACK_WORDS = {
 }
 _ACK_CORE = {"good", "great", "nice", "cool", "perfect", "awesome", "amazing", "excellent", "interesting",
              "fine", "wow", "lovely", "super", "thanks", "thank", "see", "alright", "done"}
+# keys that only move about: page and scroll ends, back and forward, tabs, zoom
+_HARMLESS_KEYS = {"pageup", "pagedown", "cmd+up", "cmd+down", "ctrl+home", "ctrl+end", "cmd+[", "cmd+]",
+                  "alt+left", "alt+right", "ctrl+tab", "ctrl+shift+tab", "cmd+=", "cmd+-", "ctrl+=", "ctrl+-"}
 _HEAVY_KEY = re.compile(r"(?:^|\+)(?:enter|delete|backspace|w|q|x)$")
 # Words without which an unfinished request has nothing in it that may be done early, and the
 # beginnings of requests whose words are for someone else ("type open the door").
@@ -591,6 +594,22 @@ class Conductor:
         actions = self._route(clause) if is_command(clause) else []
         return bool(actions) and all(
             a.kind == ActionKind.OPEN and ("." in a.text or a.text.lower() in self._known) for a in actions)
+
+    def harmless(self, clause: str) -> bool:
+        """True when the rules can do this and it is harmless to do on a guess, while the words
+        may still change: opening an app or page known to exist, scrolling, going back or
+        forward, another tab, zooming. Nothing that types, sends, closes or deletes."""
+        if len(clause.split()) < 2 or not is_command(clause) or talks_about_it(clause):
+            return False
+        actions = self._route(clause)
+        if not actions:
+            return False
+        if any(a.kind == ActionKind.OPEN for a in actions):
+            # ("open the settings" goes on as "...of the mail app" more often than not)
+            return all(a.kind == ActionKind.OPEN for a in actions) and self.opens_something(clause) \
+                and not re.search(r"\bthe\s+\w+$", clause, re.IGNORECASE)
+        return all(a.kind == ActionKind.SCROLL or a.kind == ActionKind.KEY and a.text in _HARMLESS_KEYS
+                   for a in actions)
 
     def quick(self, clause: str) -> bool:
         """True when the rules can do this at the first pause, before the speaker has certainly

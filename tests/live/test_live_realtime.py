@@ -11,6 +11,7 @@ import pytest
 
 from tandem.agent import Agent
 from tandem.core.events import ActionStarted, EventBus, SpeechFinal, SpeechPartial
+from tandem.core.types import Rect
 from tandem.decide.router import RuleRouter
 from tandem.decide.settle import NoSettler
 from tandem.live.conductor import Conductor
@@ -210,12 +211,30 @@ TRICKY = [
 ]
 
 
+# Begin as a whole command ("Search for flights to Goa", "Open the settings of the mail app"): what
+# the planner writes about them may run before the hedge that follows: a search may type into its
+# box. Closing a window, and Enter after it, never run on unfinished words.
+CLEAR_FIRST = {
+    "Find the file called report, no wait, the other file, the one from June": "search",
+    "Search for flights to Goa, or maybe, let me think, to Kochi": "search",
+    "Find the cheapest one, not from that shop, from the other one": "search",
+    "Find out when the shop closes, the one on the right, near us": "search",
+    "Search my photos for the dog, the brown one, at the lake": "search",
+}
+
+
 @pytest.mark.parametrize("text", TRICKY)
 async def test_only_harmless_lines_run_before_the_end_whatever_the_planner_writes(text):
     async with Session(Planner([("", True, EAGER), ("", False, 'done "ok"')])) as s:
         await s.say(text)
         early = [line for words, line in s.did if words < len(text.split())]
-        assert set(early) <= {'open "Mail"'}
+        allowed = {'open "Mail"'}
+        if CLEAR_FIRST.get(text) == "search":
+            allowed |= {'type "hello"', "click #e3"}  # (the window close after them waits, and Enter with it)
+        if text.startswith("Go back"):
+            allowed.add("key cmd+[")  # "go back" is done when heard: a guess, harmless, not undone
+        assert set(early) <= allowed
+        assert "window close" not in early and "key enter" not in early
         assert s.lines.count('open "Mail"') <= 1
 
 
@@ -275,9 +294,10 @@ async def test_an_utterance_that_never_ends_does_not_leave_a_task_waiting():
         s.mode.silence_s = 0.3
         s.bus.publish(SpeechPartial("Open the report, the", 7, stable="Open the report, the"))
         await asyncio.sleep(0.2)
-        assert s.lines == ['open "Mail"'] and s.agent.running_instruction()
+        # ("Open the report" is a whole command: its click need not wait for the final words)
+        assert s.lines == ['open "Mail"', "click #e3"] and s.agent.running_instruction()
         await asyncio.sleep(0.4)
-        assert not s.agent.running_instruction() and s.lines == ['open "Mail"']
+        assert not s.agent.running_instruction() and s.lines == ['open "Mail"', "click #e3"]
 
 
 def asks_first(action_kind):
@@ -416,7 +436,7 @@ async def test_interrupted_work_goes_on_when_the_interruption_came_to_nothing():
 
 
 async def test_a_dropped_line_is_not_covered_by_a_later_done():
-    planner = Planner([("left", True, 'done "Sent"'), ("", True, "click #e3"), ("", False, 'done "Not sent yet."')])
+    planner = Planner([("left", True, 'done "Sent"'), ("", True, 'type "hello"'), ("", False, 'done "Not sent yet."')])
     async with Session(planner) as s:
         await s.say("Open the report from Ana, or rather the one on the left", endpoint_s=2.5)
         assert s.lines == [] and s.agent._tasks["t1"].outcome.message == "Not sent yet."
@@ -492,3 +512,122 @@ async def test_a_late_answer_to_unfinished_words_starts_nothing(monkeypatch):
 def test_what_reads_as_a_command(text, is_one):
     from tandem.live.clauses import is_command
     assert is_command(text) is is_one
+
+
+# ---- acting on words the recogniser has not finalised (partials first, the final ~1 s later)
+
+async def _partials(s, *texts, n=1, gap=0.03):
+    for text in texts:
+        s.bus.publish(SpeechPartial(text, n, stable=""))  # nothing settled yet
+        await asyncio.sleep(gap)
+
+
+async def _settled(s):
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if not s.agent.running_instruction() and not s.conductor.queue:
+            return
+    raise AssertionError("still running")
+
+
+@pytest.mark.parametrize("texts", [
+    ("open", "open Chrome", "open Chrome"),  # the same in two versions in a row
+    ("open", "open Chrome"),  # or unchanged for a quarter of a second
+])
+async def test_open_chrome_runs_before_its_final_words_arrive(texts, caplog):
+    caplog.set_level("INFO", logger="tandem.live")
+    async with Session(planner := Planner()) as s:
+        await _partials(s, *texts)
+        await asyncio.sleep(0.35)
+        assert s.lines == ['open "Chrome"']  # no SpeechFinal yet
+        assert 'early "open Chrome" -> open "Chrome"' in caplog.text
+        s.bus.publish(SpeechFinal("Open Chrome.", 1))
+        await _settled(s)
+        assert s.lines == ['open "Chrome"'] and planner.seen == []  # not again
+
+
+async def test_a_wrong_guess_is_followed_by_what_was_really_said():
+    async with Session(Planner()) as s:
+        await _partials(s, "open", "open Notes", "open Notes")
+        await asyncio.sleep(0.05)
+        assert s.lines == ['open "Notes"']
+        s.bus.publish(SpeechFinal("Open Notion.", 1))
+        await _settled(s)
+        assert s.lines == ['open "Notes"', 'open "Notion"']
+
+
+async def test_a_guess_that_more_words_extend_is_corrected():
+    async with Session(Planner([("", False, 'open "https://www.youtube.com"\ndone "ok"')])) as s:
+        await _partials(s, "open Chrome", "open Chrome", "open Chrome Canary")
+        s.bus.publish(SpeechFinal("Open Chrome Canary.", 1))
+        await _settled(s)
+        assert s.lines[0] == 'open "Chrome"' and s.lines[1:] == ['open "Chrome Canary"']
+
+
+@pytest.mark.parametrize("texts", [
+    ("type", "type hello"), ("close", "close the tab"), ("press", "press enter"), ("open the", "open the report"),
+    ("go", "go left"),
+])
+async def test_what_is_not_harmless_on_a_guess_waits_for_the_final_words(texts):
+    async with Session(Planner()) as s:
+        await _partials(s, *texts, texts[-1])
+        await asyncio.sleep(0.35)
+        assert s.lines == []
+
+
+async def test_a_clear_search_types_while_it_is_still_being_said():
+    planner = Planner([("population of Tokyo", True, 'click #e2\ntype "population of Tokyo"\nkey enter'),
+                       ("", False, 'done "ok"')])
+    async with Session(planner) as s:
+        text = "Search for the population of Tokyo, the one from the census, thanks"
+        await s.say(text)
+        total = len(text.split())
+        at = {line: words for words, line in s.did}
+        assert at['type "population of Tokyo"'] < total and at["key enter"] < total
+
+
+async def test_a_dictated_email_body_is_typed_only_after_the_last_word():
+    text = "Open my mail from Ana and reply that I will be late for the meeting today"
+    planner = Planner([("late", True, 'click #e3\ntype "I will be late for the meeting today"'),
+                       ("late", False, 'click #e3\ntype "I will be late for the meeting today"\ndone "ok"'),
+                       ("", True, 'open "Mail"'), ("", False, 'open "Mail"')])
+    async with Session(planner) as s:
+        await s.say(text, endpoint_s=1.5)
+        typed = [words for words, line in s.did if line.startswith("type")]
+        assert typed and all(words == len(text.split()) for words in typed)
+
+
+async def test_a_send_on_unfinished_words_still_counts_down():
+    from tandem.core.events import Countdown
+    from tandem.core.types import UIElement
+    from tandem.safety.gate import RuleSafetyGate
+
+    gate = RuleSafetyGate(None, mode="countdown", countdown_s=0.3, approve_timeout_s=30)
+    gate.voiceover = lambda: False
+    planner = Planner([("", True, "click #e4"), ("", False, 'click #e4\ndone "Sent"')])
+    async with Session(planner, safety=gate) as s:
+        gate.bus, s.agent._clickable = s.bus, True  # (the overlay's ring is on the screen)
+        counts = s.bus.subscribe(Countdown)
+        s.platform.app, s.platform.window = "Mail", "Lunch"
+        s.platform.elements = {el.id: el for el in (
+            UIElement("e1", "textfield", "To", "Ana <ana@example.com>"),
+            UIElement("e2", "textfield", "Subject", "Lunch"),
+            UIElement("e3", "textarea", "Body", "See you at one", focused=True),
+            UIElement("e4", "button", "Send", bounds=Rect(300, 500, 70, 24)))}
+        text = "Now click the Send button for the lunch mail to Ana, she is waiting for it"
+        await s.say(text)
+        assert s.did and all(words == len(text.split()) for words, _ in s.did)  # not before the end
+        seen = []
+        while not counts.empty():
+            seen.append(counts.get_nowait().state)
+        assert seen[0] == "counting" and seen[-1] == "done"
+
+
+async def test_the_planner_is_not_asked_again_while_nothing_new_is_heard():
+    planner = Planner([("", True, 'click #e3\ntype "x"')])
+    async with Session(planner) as s:
+        text = "Show the last report from Ana in the big window, the"
+        for _ in range(5):
+            s.bus.publish(SpeechPartial(text, 1, stable=text))
+            await asyncio.sleep(0.05)
+        assert sum("STILL SPEAKING" in t for t in planner.seen) == 1

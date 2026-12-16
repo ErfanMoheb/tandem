@@ -90,6 +90,7 @@ from ..core.types import (
 )
 from ..safety.answer import not_done
 from ..safety.card import category, yes_is_for
+from . import intent
 from .follow import FaceFollower, head
 from .prompt import (
     SCREENSHOT_REQUEST,
@@ -161,8 +162,10 @@ something on screen or remembered sounds like it, use that.
 STILL SPEAKING. When a turn says so, more words will follow, and they want to see it happen as they \
 speak: do each part the moment it is clear, without waiting for the rest. Open an app or page as soon as \
 it is named. A window whose place is said but not its page: window <place> "https://www.google.com", and \
-when the page is named, window front #id, then open it there. Only open, window, scroll and find lines run \
-now; all else is held back until they finish. Follow corrections, do not repeat what you did, do not guess \
+when the page is named, window front #id, then open it there. Once a part is a whole command (a verb and \
+its object: "clear the calculator", "search for the population of Tokyo"), do it now too: click, type into \
+a search box, press keys. Text they are dictating (a message, email or document) is typed when they \
+finish, and anything risky (send, pay, delete, post, buy) is held back until they finish. Follow corrections, do not repeat what you did, do not guess \
 a name that is missing, and do not write say, ask or done. Nothing new is clear: wait 0. Not for you: ignore."""
 _MAX_EMPTY_TURNS = 3
 _MORE_WORDS = 8  # after "ignore", so many new words before the planner is asked about them again
@@ -177,6 +180,8 @@ _UNTIL_STOP = re.compile(
     r"\buntil i (?:say )?stop|\btill i (?:say )?stop|\bkeep (?:on )?(?:going|playing)\b|\bauto ?play|"
     r"\bautomatic(?:ally)?\b|\bplay (?:it )?(?:by yourself|on your own)\b|\bnon-?stop\b|\bdon'?t stop\b",
     re.IGNORECASE)
+_CLOSING_KEY = re.compile(r"(?:^|\+)(?:w|q)$|alt\+f4|ctrl\+w", re.IGNORECASE)
+_ENTER_KEY = re.compile(r"(?:^|\+)(?:enter|return)$", re.IGNORECASE)
 _EARLY_FOR_MS = 4000.0  # after the last word heard, only what was said to its end is acted on
 _MAX_PLANNER_FAILURES = 3
 
@@ -776,6 +781,7 @@ class TaskRunner:
             gated = bool(self._draft) and (self._cut_short or not (
                 working or notes or self._later_notes or self._steer_notes))
             ending, self._unsaid, self._cut_short = None, "", False
+            ran_before = self.steps
             if self._held:
                 self._feedback.append("NOT RUN, they had not finished speaking: " + " | ".join(self._held)
                                       + "\n(write it again if it is still wanted)")
@@ -840,7 +846,9 @@ class TaskRunner:
                 tr.final = ("done", "")
             if gated:
                 ending = tr.final
-                again = again + 1 if tr.again else 0
+                # look again at the same words only when something was done that changed the
+                # screen; an answer whose lines all wait for the end learns nothing new by it
+                again = again + 1 if tr.again and (self.steps > ran_before or self._want_frame) else 0
                 if self._planner_failures < _MAX_PLANNER_FAILURES:
                     continue
             if tr.final is not None:
@@ -1126,10 +1134,42 @@ class TaskRunner:
             ok = bool(re.match(r"https?://", action.text, re.IGNORECASE)) or not re.search(r"[:/~]", action.text)
         else:
             ok = k in (ActionKind.FIND, ActionKind.SCROLL) or k == ActionKind.WINDOW and action.shape != "close"
+            if not ok:
+                ok = self._clear_enough(action)
         if not ok or k == ActionKind.FIND:
             return ok
         decision = self._assess(action, action, [], self._latest)
         return decision is None or decision.risk not in (Risk.CONFIRM, Risk.BLOCKED)
+
+    def _clear_enough(self, action: Action) -> bool:
+        """Once the step is a whole command by meaning ("clear the calculator", "search for the
+        population of Tokyo"), its clicks, keys and typing into a search box need not wait for
+        the final words. Text being dictated (it may still change), keys that close or quit, and
+        anything risky (send, pay, delete, post) still wait, and then pass the safety gate."""
+        said = self._shown
+        if not intent.clear_intent(said) or intent.risky(said):
+            return False
+        k = action.kind
+        # typing and Enter: only into a search, address or calculator box (in a message, Enter sends)
+        searchy = not intent.dictating(said) and (intent.searching(said) or self._into_search_box(action))
+        if k == ActionKind.TYPE:
+            ok = searchy
+        elif k == ActionKind.KEY:
+            ok = not _CLOSING_KEY.search(action.text or "") and (searchy or not _ENTER_KEY.search(action.text or ""))
+        else:
+            ok = k in (ActionKind.CLICK, ActionKind.DOUBLE_CLICK, ActionKind.RIGHT_CLICK)
+        if ok and action.target is not None and action.target.element and self._latest is not None:
+            el = self._latest.elements.get(action.target.element)
+            ok = el is None or not intent.risky(el.name)
+        return ok
+
+    def _into_search_box(self, action: Action) -> bool:
+        snap = self._latest
+        if snap is None:
+            return False
+        el = snap.elements.get(action.target.element) if action.target is not None and action.target.element else None
+        el = el or next((e for e in snap.elements.values() if e.focused), None)
+        return el is not None and intent.search_box(el.role, f"{el.name} {el.extra.get('placeholder', '')}")
 
     def _repeats(self, action: Action, rule: bool = False) -> bool:
         """True when an earlier answer during this speech has done just this: the planner sees a

@@ -97,9 +97,15 @@ def needs_context(clause: str) -> bool:
 # Where "open Chrome" may end: a comma or full stop with a word after it, a joining word, or the
 # next command word when the recogniser wrote no punctuation ("open Chrome start YouTube").
 # Words that are as often nouns ("open Notes list") are left out.
-_OPEN_END = re.compile(
-    r"[,.;:!?]+\s+(?=\S)|\s+(?=(?:and|then|next|after\s+that|open|close|go|start|launch|search|find|make|create|"
-    r"type|write|play|switch|show|click|press|scroll|send|put|take|turn|tell|read|navigate|visit)\b)", re.IGNORECASE)
+_NEXT_WORDS = (r"and|then|next|after\s+that|open|close|go|start|launch|search|find|make|create|"
+               r"type|write|play|switch|show|click|press|scroll|send|put|take|turn|tell|read|navigate|visit")
+_OPEN_END = re.compile(rf"[,.;:!?]+\s+(?=\S)|\s+(?=(?:{_NEXT_WORDS})\b)", re.IGNORECASE)
+_NEXT = re.compile(rf"(?:{_NEXT_WORDS}|please|now|for\s+me)\b", re.IGNORECASE)
+
+
+def _ends_at(words: list[str], end: int) -> bool:
+    """A step may end after word `end` - 1: the text ends there, or a mark or a new step follows."""
+    return end >= len(words) or words[end - 1][-1:] in ",.;:!?" or bool(_NEXT.match(" ".join(words[end:end + 3])))
 _DICTATING = re.compile(r"^(?:type|write)\b", re.IGNORECASE)
 _AFTER_DICTATION = re.compile(
     r"(?:press|hit|click|select|copy|cut|save|send|submit|delete|undo|make|close)\b", re.IGNORECASE)
@@ -143,6 +149,7 @@ class ClauseCutter:
         # Chrome, don't" became "Open Chrome, don't ..."), and counting them lost the "don't":
         # until they settle, their place is found again in each version by what they say.
         self._ahead: list[str] = []
+        self._loose: list[bool] = []  # each of them was guessed at the end of the words heard
         self._before_ahead = 0  # _done without them
         self._rewritten = False  # they became something else: cut no more ahead in this utterance
         self.spans: list[Span] = []  # which words each given step came from; none: (n, n)
@@ -169,8 +176,10 @@ class ClauseCutter:
             return
         words, at = text.split(), self._before_ahead
         first = len(self.spans) - len(self._ahead)  # (they are always the newest steps)
-        for i, clause in enumerate(self._ahead, first):
+        for i, (clause, loose) in enumerate(zip(self._ahead, self._loose, strict=True), first):
             end = self._find(words, at, clause)
+            if end is not None and loose and not _ends_at(words, end):
+                end = None  # "open Notes" was the start of "open Notes app settings": not that step
             if end is None:
                 if not last and len(_letters(tidy(" ".join(words[at:])))) < len(_letters(clause)):
                     self._done = len(words)  # not there yet
@@ -185,7 +194,7 @@ class ClauseCutter:
         else:
             self._done = at
         if settled:
-            self._ahead = []
+            self._ahead, self._loose = [], []
 
     @staticmethod
     def _span(raw: str, start: int) -> Span:
@@ -263,6 +272,19 @@ class ClauseCutter:
                 return clause, len(rest[:m.start()].split())
         return None
 
+    def eager_clause(self, text: str, harmless: Callable[[str], bool]) -> tuple[str, int] | None:
+        """The step under way, when all that has been heard of it is already a command that is
+        harmless to run on a guess ("open Chrome", "scroll down"), with how many words it takes.
+        Nothing need follow it: the caller waits only until its words hold still."""
+        self._sync(text, settled=False)
+        if self._rewritten:
+            return None
+        rest = self._rest(text)
+        clause = tidy(rest)
+        if not clause or len(clause.split()) > 6 or looks_unfinished(rest) or rest.rstrip()[-1:] == "-":
+            return None
+        return (clause, len(rest.split())) if harmless(clause) else None
+
     def unfinished(self, stable: str, paused: bool) -> tuple[str, str, int] | None:
         """The step under way as far as it makes sense by itself, when there is more of it than
         before: up to the last comma or full stop, all of it when the speaker has paused, or
@@ -286,12 +308,14 @@ class ClauseCutter:
         """The words of the step under way, up to `end`."""
         return self._span(" ".join(text.split()[self._done:end]), self._done)
 
-    def take_words(self, clause: str, words: int, text: str = "") -> None:
+    def take_words(self, clause: str, words: int, text: str = "", *, loose: bool = False) -> None:
         """Mark the next `words` words (of `text`), which may not have settled, as handed out as
-        the step `clause`."""
+        the step `clause`. `loose`: nothing came after them yet, so the step holds only if the
+        words that come next begin another one (else all of them are handed out again)."""
         if not self._ahead:
             self._before_ahead = self._done
         self._ahead.append(clause)
+        self._loose.append(loose)
         self._give(clause, " ".join(text.split()[self._done:self._done + words]) or " ".join(["-"] * words))
         self._done += words
 

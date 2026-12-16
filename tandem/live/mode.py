@@ -59,6 +59,7 @@ class LiveMode:
         self.on = False
         self.unfinished_s = 2.5  # how long to wait for the rest of an unfinished sentence
         self.silence_s = 6.0  # no words for this long: nobody is speaking, whatever was heard last
+        self.eager_s = 0.25  # a harmless command heard last runs once its words hold still this long
         self.retry_s, self.retry_most_s = 0.3, 5.0  # speech dropped out: the first wait, the longest
         self.steady_s = 2.0  # a new connection that lasts this long is a good one
         self.trouble_s, self.give_up_s = 3.0, 60.0  # without speech: say so, and stop trying
@@ -230,11 +231,22 @@ class LiveMode:
         held = ""  # "what about the...": waiting for the rest
         speaking = False
         first_heard: dict[int, float] = {}  # when each utterance was
+        clock = asyncio.get_running_loop().time
+        guess: tuple[str, int, float, str, float] | None = None  # clause, words, due, text, began
         while True:
-            if held or speaking:
+            if held or speaking or guess:
+                wait = self.unfinished_s if held else self.silence_s
+                if guess is not None:
+                    wait = min(wait, max(0.0, guess[2] - clock()))
                 try:
-                    ev = await asyncio.wait_for(q.get(), self.unfinished_s if held else self.silence_s)
+                    ev = await asyncio.wait_for(q.get(), wait)
                 except TimeoutError:
+                    if guess is not None and clock() >= guess[2]:
+                        # its words have held still: do it now, while the rest is still being said
+                        g, guess = guess, None
+                        if cutter.eager_clause(g[3], self.conductor.harmless) == g[:2]:
+                            await self._early(g[0], g[1], g[3], cutter, g[4])
+                        continue
                     speaking = False
                     if not held:  # the end never came (another language, a lost connection)
                         self.conductor.speaking(False)
@@ -248,6 +260,8 @@ class LiveMode:
                 ev = await q.get()
             if not self.on or not ev.text.strip():
                 continue
+            if not isinstance(ev, SpeechPartial) or ev.utterance_id != cutter_id:
+                guess = None
             if ev.utterance_id != cutter_id:
                 cutter_id = self._utterance = ev.utterance_id
                 self._cutter = cutter = ClauseCutter(moved=partial(self.conductor.moved, cutter_id))
@@ -269,7 +283,20 @@ class LiveMode:
                     # (settling costs about a second, which is most of the sentence).
                     while (early := cutter.open_clause(ev.text, self.conductor.opens_something)) is not None:
                         cutter.take_words(*early, ev.text)
+                        self._log_early(early[0])
                         await self._step(early[0], cutter, began)
+                        guess = None
+                    # "open Chrome" with nothing after it yet: do it as soon as its words are the
+                    # same in two versions in a row, or have held still for `eager_s`, not when
+                    # the recogniser finalises them (about a second later). If the final words
+                    # turn out different, the cutter hands them out again and they run as said.
+                    if (now := cutter.eager_clause(ev.text, self.conductor.harmless)) is None:
+                        guess = None
+                    elif guess is not None and guess[:2] == now:
+                        guess = None
+                        await self._early(*now, ev.text, cutter, began)
+                    else:
+                        guess = (*now, clock() + self.eager_s, ev.text, began)
                     if not ev.stable:
                         continue
                     # act on each finished step while the rest is still being said
@@ -321,6 +348,16 @@ class LiveMode:
             self.on_line(f'heard "{said.strip()}" -> {decision}')
             if decision == "ignore":
                 self.bus.publish(LiveState("listening"))  # back from "thinking"
+
+    def _log_early(self, clause: str) -> None:
+        actions = self.conductor._route(clause)
+        log.info('early "%s" -> %s', clause, "; ".join(a.raw or a.kind.value for a in actions) or "?")
+
+    async def _early(self, clause: str, words: int, text: str, cutter: ClauseCutter, began: float) -> None:
+        """Run a harmless step guessed from words that have not been finalised."""
+        cutter.take_words(clause, words, text, loose=True)
+        self._log_early(clause)
+        await self._step(clause, cutter, began)
 
     def _as_open(self, step: str, earlier: list[str]) -> str:
         """"Gmail", of "open Chrome and then Gmail", as the command it is."""
