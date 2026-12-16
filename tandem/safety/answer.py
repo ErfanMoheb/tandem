@@ -22,8 +22,13 @@ _BARE = {"yes", "yeah", "yep", "yes please", "okay", "ok", "go ahead", "yes go a
 _FILLER = {"okay", "ok", "theek hai", "ठीक है"}
 # More ways to say "now" to a countdown, for any action and for sending
 _GO = {"go", "go now", "go go", "do it now", "yes now", "haan karo", "kar do", "haan kar do"}
-_SEND_NOW = {"send now", "send it now", "send", "yes send", "bhejo", "bhej do", "haan bhej do", "abhi bhejo",
-             "भेजो", "भेज दो"}
+_SEND_NOW = {"send now", "send it now", "send", "yes send", "okay send", "ok send", "bhejo", "bhej do", "haan bhej do",
+             "abhi bhejo", "भेजो", "भेज दो"}
+# Agreement that may come before a "go ahead and send it": it says nothing against it. (16 Dec: "Cool.
+# yeah, go ahead, send it." and "Well, sounds good. Now you can send it." were heard as other words.)
+_AGREE = (r"(?:(?:cool|yeah|yes|yep|okay|ok|well|sounds good|looks good|good|great|perfect|alright|all right|fine|"
+          r"so|now|right|haan|theek hai) )*")
+_GO_AHEAD = r"(?:go ahead (?:and )?|you can (?:go ahead and )?|now you can |yes |please )*"
 # The verbs that say what each kind of question is about, as on its card
 _VERBS = {
     "send": ("send",), "submit": ("submit",), "post": ("post",), "delete": ("delete",), "trash": ("delete", "trash"),
@@ -68,6 +73,8 @@ class Question:
             return "full"
         if said in _BARE or verbs and re.fullmatch(rf"(?:{verbs}) it", said):
             return "bare"
+        if verbs and re.fullmatch(rf"{_AGREE}{_GO_AHEAD}(?:{verbs}) it(?: now| please)*", said):
+            return "full"  # "cool, yeah, go ahead, send it": it says what, and nothing else
         if _REFUSES.search(said):
             return "no"
         away = _PUTS_AWAY.search(said)

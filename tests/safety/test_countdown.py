@@ -234,6 +234,17 @@ async def test_forty_utterances_said_during_a_count():
     assert wrong == []
 
 
+# What the owner said during the count on 16 Dec 2026: every one of them meant "send it now".
+DEMO = [("Well, sounds good. Now you can send it.", GO), ("Cool. yeah, go ahead, send it.", GO),
+        ("Okay send.", GO), ("Yes.", GO), ("Send it.", GO), ("Okay, yes, send it now please.", GO),
+        ("Cool, but don't send it yet.", NO), ("Yeah, go ahead and send the other one.", WAITS)]
+
+
+async def test_the_go_words_said_in_the_owners_demo_send_it_at_once():
+    got = await asyncio.gather(*(one(text, 0.32, 0) for text, _ in DEMO))
+    assert [(text, out) for (text, _), out in zip(DEMO, got, strict=True)] == DEMO
+
+
 async def test_after_a_pause_a_go_word_sends_it():
     bus = EventBus()
     g, d = gate(bus, total=5.0)

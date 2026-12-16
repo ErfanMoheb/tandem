@@ -128,3 +128,15 @@ async def test_the_verb_must_be_that_of_the_question():
         assert await a.say("Yes, delete it.") == "sent"
     async with Asked(True, reason=delete) as a:
         assert await a.say("Okay, close it.") == "cancelled"
+
+
+def test_a_go_ahead_that_says_send_it_is_a_yes_even_after_other_words():
+    """16 Dec 2026: "Cool. yeah, go ahead, send it." was other words, so the "Yes." after it did not count."""
+    q = Question(("send",), now_ms() - 2000)
+    q.overheard(1, "hmm let me look")
+    for i, text in enumerate(["Cool. yeah, go ahead, send it.", "Well, sounds good. Now you can send it.",
+                              "Okay, yes, send it now please."]):
+        assert q.answer(text, 10 + i) == "yes", text
+    assert q.answer("Yes.", 20) == "unclear"  # a bare yes after other words still does not count
+    assert q.answer("Cool, but don't send it.", 21) == "no"
+    assert Question(("delete",)).meaning("Go ahead and send it.") == ""  # it says to do something else
