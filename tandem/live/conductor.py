@@ -64,8 +64,8 @@ _ACK_WORDS = {
 _ACK_CORE = {"good", "great", "nice", "cool", "perfect", "awesome", "amazing", "excellent", "interesting",
              "fine", "wow", "lovely", "super", "thanks", "thank", "see", "alright", "done"}
 # keys that only move about: page and scroll ends, back and forward, tabs, zoom
-_HARMLESS_KEYS = {"pageup", "pagedown", "cmd+up", "cmd+down", "ctrl+home", "ctrl+end", "cmd+[", "cmd+]",
-                  "alt+left", "alt+right", "ctrl+tab", "ctrl+shift+tab", "cmd+=", "cmd+-", "ctrl+=", "ctrl+-"}
+_HARMLESS_KEYS = {"pageup", "pagedown", "cmd+up", "cmd+down", "ctrl+home", "ctrl+end",
+                  "ctrl+tab", "ctrl+shift+tab", "cmd+=", "cmd+-", "ctrl+=", "ctrl+-"}
 _HEAVY_KEY = re.compile(r"(?:^|\+)(?:enter|delete|backspace|w|q|x)$")
 # Words without which an unfinished request has nothing in it that may be done early, and the
 # beginnings of requests whose words are for someone else ("type open the door").
