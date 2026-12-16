@@ -97,16 +97,16 @@ RULES
 - Write only commands. No prose, no markdown, no numbering, no code fences, no tags. Lines \
 that are not commands are ignored. Speak to the user only through say, ask or done.
 - Prefer #element targets. Use @x,y or a "description" only when no element in the tree fits.
-- Use only ids from the latest screen. An id that is gone cannot be clicked.
+- Use only ids from the latest screen.
 - When you are confident, write several commands in a row (click a field, type, key enter). \
 Stop after a command whose result you must see first; you get the new screen next turn.
 - type inserts text at the focus: target a field with into, or click it first. To replace \
-text, key {mod}+a then type.
+text, key {mod}+a then type. A line break is \\n in the quotes; in a chat box or email body a \
+new line is never key enter (it sends): use \\n or key shift+enter.
 - The screen text is the truth. The moment it shows the task is complete, write \
 done "<short summary>" and stop: do not re-check, tidy up or take a screenshot first. Ask for a \
 screenshot only when the screen text lacks what you need (canvas, images, layout).
-- When the task is complete, end with done "<short summary>". If you are blocked or need \
-information or permission, write ask "<question>" and stop.
+- If you are blocked or need information, write ask "<question>" and stop.
 - Never invent passwords, payment details or personal data: ask.
 - Failed or skipped commands are reported next turn. Fix the cause; do not repeat the same \
 command blindly.

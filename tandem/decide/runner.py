@@ -143,6 +143,9 @@ of asking. If there is a clearly better way, or something they would want to kno
 clashes, it is the wrong date), say so in the result.
 - UNCLEAR: when a wrong guess would waste their time or cannot be undone, ask one short question that \
 offers the likely answers. Never ask what you can see, look up or guess safely, and never ask twice.
+- SENDING: when they asked you to send, post, pay or delete, never ask "Should I send it?". Click the real \
+Send (Post, Pay, Delete) button: Tandem then counts down on it, where they can see it and stop it, and that \
+is their confirmation. Ask first only when you guessed who it goes to.
 
 How you talk: warm, plain, brief, like a capable person, in the language they use. say and done are read \
 on a small card of three lines: at most 30 words, the answer first. Never read their request back, never \
@@ -1274,7 +1277,7 @@ class TaskRunner:
         t0 = now_ms()
         with self._spans.span(aid, "app_response"):
             try:
-                result = await self.platform.perform(action, snap)
+                result = await self._perform(action, snap)
             except Exception as e:  # noqa: BLE001
                 result = ActionResult(False, aid, f"{type(e).__name__}: {e}", None, t0, now_ms())
         self.timings[aid]["app_response"] = now_ms() - t0
@@ -1295,6 +1298,33 @@ class TaskRunner:
             return _Exec(False, f"FAILED: {line} -> {result.error or 'failed'}", replan=True)
         where = f" (hit #{hits[0]})" if hits else ""
         return _Exec(True, f"ok: {line}{where}")
+
+    async def _perform(self, action: Action, snap: AXSnapshot | None) -> ActionResult:
+        """Do it. Text of several lines typed into a chat box or an email body goes in with
+        Shift+Enter between the lines: a plain Enter there sends (16 Dec: a list typed into
+        Gmail's body stopped at its first Enter). A last Enter stays Enter, judged as a send."""
+        soft = getattr(self.safety, "soft_newlines", None)
+        text = action.text.replace("\r\n", "\n")
+        body = text.rstrip("\n")
+        if action.kind != ActionKind.TYPE or "\n" not in body or not callable(soft) or not soft(action, snap):
+            return await self.platform.perform(action, snap)
+        pieces: list[Action] = []
+        for i, line in enumerate(body.split("\n")):
+            if i:
+                pieces.append(Action(ActionKind.KEY, text="shift+enter", raw="key shift+enter", id=action.id))
+            if line:
+                pieces.append(Action(ActionKind.TYPE, target=None if pieces else action.target, text=line,
+                                     raw=action.raw, id=action.id))
+        if action.target is not None and (not pieces or pieces[0].kind != ActionKind.TYPE):
+            pieces.insert(0, Action(ActionKind.CLICK, target=action.target, raw=action.raw, id=action.id))
+        if tail := text[len(body):]:
+            pieces.append(Action(ActionKind.TYPE, text=tail, raw=action.raw, id=action.id))
+        result = ActionResult(True, action.id)
+        for piece in pieces:
+            result = await self.platform.perform(piece, snap)
+            if not result.ok:
+                break
+        return result
 
     async def _still_there(self, action: Action, reason: str, asked: AXSnapshot, hits: list[str]) -> AXSnapshot | None:
         """The screen as it is after a yes, or None when the yes was for something else: they may
