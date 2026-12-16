@@ -534,3 +534,10 @@ async def test_the_stop_button_stops_and_the_countdown_buttons_come_back_as_clic
         assert (ev.do, ev.ref) == ("go_now", "t1")
     finally:
         await proc.stop()
+
+
+def test_looking_at_the_screen_shows_nothing_but_saving_one_is_said():
+    from tandem.core.types import Action, ActionKind
+    from tandem.overlay.wording import describe
+    assert describe(Action(ActionKind.SCREENSHOT, text="")) == ""
+    assert describe(Action(ActionKind.SCREENSHOT, text="desktop")) == "Saving a screenshot"

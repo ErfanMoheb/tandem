@@ -59,7 +59,8 @@ def describe(action: Action, label: str = "") -> str:
     if k == ActionKind.OPEN and action.text.startswith(CHROME_PROFILE):
         return f"Opening Chrome as {clip(action.text.removeprefix(CHROME_PROFILE), 40)}"
     if k == ActionKind.SCREENSHOT:
-        return "Saving a screenshot"
+        # a bare `screenshot` is Tandem looking for itself: nothing to show on screen
+        return "Saving a screenshot" if action.text.strip() else ""
     if k == ActionKind.OPEN:
         if "://" in action.text or re.fullmatch(r"[\w-]+(\.[\w-]+)+(/\S*)?", action.text):
             return f"Going to {clip(site_name(action.text), 48)}"
