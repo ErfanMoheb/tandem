@@ -67,7 +67,18 @@ def _people(boxes: list[UIElement], snap: AXSnapshot) -> str:
     return ", ".join(found)
 
 
-def _mail(snap: AXSnapshot) -> tuple[str, list[list[str]]]:
+def recipients(snap: AXSnapshot) -> tuple[list[str], str]:
+    """(the ids of the draft's Subject fields, everyone in its To field), when both can be read.
+    Gmail folds the To field away once the Subject is typed in: what it said is kept by these ids,
+    which belong to that one draft (see RuleSafetyGate.assess)."""
+    fields = _fields(snap)
+    if "to" not in fields or "subject" not in fields:
+        return [], ""
+    who = _people(fields["to"], snap)
+    return ([el.id for el in fields["subject"]], who) if ADDRESS.search(who) else ([], "")
+
+
+def _mail(snap: AXSnapshot, known: dict[str, str] | None = None) -> tuple[str, list[list[str]]]:
     fields = _fields(snap)
     rows: list[list[str]] = []
     if "to" not in fields and "subject" not in fields:
@@ -75,6 +86,9 @@ def _mail(snap: AXSnapshot) -> tuple[str, list[list[str]]]:
     else:
         for key, label in (("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")):
             who = _people(fields.get(key, []), snap)
+            if key == "to" and "to" not in fields and known:
+                # folded away: what this draft's To field said when it could last be read
+                who = next((known[el.id] for el in fields.get("subject", []) if el.id in known), "")
             if who and not ADDRESS.search(who):
                 who += " (I can't see the address)"
             if key == "to" and not who:
@@ -127,18 +141,21 @@ def yes_is_for(action: Action, reason: str, snap: AXSnapshot, hits: list[str]) -
     return snap.app, window, title, lands, rows
 
 
-def card_for(action: Action, reason: str, preview: str, snap: AXSnapshot | None, *, secret: bool = False) -> dict[str, Any]:
-    """{"title", "rows": [[label, text], ...], "yes", "no"} for one risky action."""
-    card = _card(action, reason, preview, snap, secret=secret)
+def card_for(action: Action, reason: str, preview: str, snap: AXSnapshot | None, *, secret: bool = False,
+             known: dict[str, str] | None = None) -> dict[str, Any]:
+    """{"title", "rows": [[label, text], ...], "yes", "no"} for one risky action. `known`: who each
+    draft (by its Subject field's id) was last seen going to, for a To field folded away since."""
+    card = _card(action, reason, preview, snap, secret=secret, known=known)
     return {**card, "secret": True} if secret else card
 
 
-def _card(action: Action, reason: str, preview: str, snap: AXSnapshot | None, *, secret: bool) -> dict[str, Any]:
+def _card(action: Action, reason: str, preview: str, snap: AXSnapshot | None, *, secret: bool,
+          known: dict[str, str] | None = None) -> dict[str, Any]:
     what = category(reason)
     where = [["In", " · ".join(dict.fromkeys(s for s in (snap.window, snap.app) if s))]] if snap is not None and (
         snap.window or snap.app) else []
     if what in ("send", "submit", "post") and snap is not None:
-        kind, rows = _mail(snap)
+        kind, rows = _mail(snap, known)
         if what == "send":
             if action.kind == ActionKind.TYPE and not secret:  # typed and sent in one go
                 rows = [r for r in rows if r[0] != "Says"] + [["Says", f"“{action.text.strip()}”"]]

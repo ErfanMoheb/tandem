@@ -48,7 +48,7 @@ from ..core.interfaces import SafetyDecision, SafetyGate
 from ..core.keys import KeyCombo, parse_combo
 from ..core.types import Action, ActionKind, AXSnapshot, Point, Risk, Target, UIElement, now_ms
 from .answer import Question, verbs_for
-from .card import card_for
+from .card import card_for, recipients
 from .countdown import needs_a_yes, voiceover_on, what
 from .rules import DEFAULT_TABLE, SafetyTable, normalize
 
@@ -125,6 +125,7 @@ class RuleSafetyGate(SafetyGate):
         self.asking = 0  # id of the NeedsConfirmation that is waiting (0: none)
         self.question: Question | None = None  # what has been said about it
         self._judged: AXSnapshot | None = None  # the window the last action was judged against
+        self._sent_to: dict[str, str] = {}  # a draft's Subject field id -> who its To field said
         self.table = table
         self.last_outcome = ""  # approved | timeout_proceed | timeout_denied | cancelled | stopped | interrupted
         self._lock = asyncio.Lock()
@@ -137,7 +138,23 @@ class RuleSafetyGate(SafetyGate):
     def assess(self, action: Action, snapshot: AXSnapshot | None) -> SafetyDecision:
         risk, reason = self._classify(action, snapshot)
         self._judged = snapshot
+        if snapshot is not None:
+            self._note_recipients(snapshot)
         return SafetyDecision(risk=risk, reason=reason, preview=self.preview(action, snapshot))
+
+    def _note_recipients(self, snap: AXSnapshot) -> None:
+        """Who each draft goes to, while its To field can be read: Gmail folds the field away once
+        the Subject is typed, and the card would then say it cannot tell, which asks for the
+        explicit yes instead of the count on the Send button (16 Dec, the owner's demo)."""
+        try:
+            ids, who = recipients(snap)
+        except Exception:  # noqa: BLE001 - a window that cannot be read is simply not noted
+            return
+        for i in ids:
+            self._sent_to.pop(i, None)
+            self._sent_to[i] = who
+        while len(self._sent_to) > 32:
+            self._sent_to.pop(next(iter(self._sent_to)))
 
     def _classify(self, action: Action, snap: AXSnapshot | None) -> tuple[Risk, str]:
         k = action.kind
@@ -281,6 +298,46 @@ class RuleSafetyGate(SafetyGate):
         ps = self.table.phrases("message_field_words")
         return any(ps.find(t) for t in texts)
 
+    @staticmethod
+    def _multiline(el: UIElement) -> bool:
+        """It holds several lines: a text area (Gmail's body is one in Chrome), a document, or a
+        field at least three lines tall."""
+        return (str(el.extra.get("ax_role", "")) == "AXTextArea" or normalize(el.role) in ("textarea", "document")
+                or bool(el.extra.get("multiline")) or el.bounds is not None and el.bounds.h >= 60)
+
+    def _is_mail_body(self, el: UIElement | None, snap: AXSnapshot | None) -> bool:
+        """The body of an email being written (Gmail, Mail, Outlook): Enter there starts a new
+        line, it does not send. A chat box sends on Enter, however tall it is: never one in a chat
+        app, and only a field called a body or lying just below a Subject line. (16 Dec: Enter for
+        a new line in Gmail's body was taken for a send, and the email was never finished.)"""
+        if el is None or not self._is_editable(el) or not self._multiline(el):
+            return False
+        if snap is not None and _in_names(snap.app, self.table.chat_apps):
+            return False
+        if any(self.table.phrases("mail_body_words").find(t) for t in self._field_texts(el)):
+            return True
+        if snap is None or el.bounds is None:
+            return False
+        subject = self.table.phrases("subject_field_words")
+        b = el.bounds
+        for other in snap.elements.values():
+            o = other.bounds
+            if other is el or o is None or not self._is_editable(other) or self._multiline(other) \
+                    or not any(subject.find(t) for t in self._field_texts(other)):
+                continue
+            overlap = min(b.x + b.w, o.x + o.w) - max(b.x, o.x)
+            gap = b.y - (o.y + o.h)
+            if overlap >= 0.5 * min(b.w, o.w) and -4 <= gap <= 200:
+                return True
+        return False
+
+    def soft_newlines(self, action: Action, snap: AXSnapshot | None) -> bool:
+        """New lines typed here must be Shift+Enter: a chat box or an email body, where a plain
+        Enter sends (or may send). The runner types the lines of such text with Shift+Enter
+        between them; a last Enter stays Enter, and is judged as a send where it is one."""
+        el = self._resolve(action.target, snap) or self._focused(snap)
+        return self._is_message_field(el, snap) or self._is_mail_body(el, snap)
+
     def _is_terminal(self, el: UIElement | None, snap: AXSnapshot | None) -> bool:
         if snap is not None and _in_names(snap.app, self.table.terminal_apps):
             return True
@@ -324,7 +381,8 @@ class RuleSafetyGate(SafetyGate):
             result = _max(result, r)
         if el is not None and self._is_secure_field(el):
             result = _max(result, (Risk.CONFIRM, f"typing into secure field '{_quote(el.name)}'"))
-        if action.text.endswith(("\n", "\r")) and self._is_message_field(el, snap):
+        if action.text.endswith(("\n", "\r")) and self._is_message_field(el, snap) \
+                and not self._is_mail_body(el, snap):
             result = _max(result, (Risk.CONFIRM, "send: typed text ends with Enter in a message field"))
         return result
 
@@ -350,7 +408,7 @@ class RuleSafetyGate(SafetyGate):
                 if el is not None and not self._is_editable(el):
                     hit = (rule.risk, f"{rule.category}: key {cs} with {el.role} focused")
             elif rule.when == "message_focus":
-                if self._is_message_field(el, snap):
+                if self._is_message_field(el, snap) and not (cs == "enter" and self._is_mail_body(el, snap)):
                     hit = (rule.risk, f"{rule.category}: key {cs} in a message field")
             elif rule.when == "control_focus" and el is not None and (r := self._control_risk(el)):
                 hit = (r[0], f"key {cs} activates {r[1]}")
@@ -498,7 +556,7 @@ class RuleSafetyGate(SafetyGate):
         el = self._resolve(action.target, snap) or self._focused(snap)
         secret = bool(self.secret_risk(action.text)) or (el is not None and self._is_secure_field(el))
         try:
-            return card_for(action, decision.reason, preview, snap, secret=secret)
+            return card_for(action, decision.reason, preview, snap, secret=secret, known=self._sent_to)
         except Exception:  # noqa: BLE001 - the question must be asked whatever the window looks like
             return {}
 
