@@ -163,6 +163,7 @@ now; all else is held back until they finish. Follow corrections, do not repeat 
 a name that is missing, and do not write say, ask or done. Nothing new is clear: wait 0. Not for you: ignore."""
 _MAX_EMPTY_TURNS = 3
 _MORE_WORDS = 8  # after "ignore", so many new words before the planner is asked about them again
+_IDLE_WAIT = re.compile(r"^\s*wait\s+(?:0|[1-9]\d?)\s*$")  # a wait of under 100 ms is no work
 _MAX_DRAFT_CALLS = 6  # about one utterance that has not led to anything
 # Work that goes on until the user says stop ("play it automatically", "keep going until I say
 # stop"): no turn limit, the step limit counts per planner answer, and it ends after quiet minutes.
@@ -829,6 +830,11 @@ class TaskRunner:
                 usage=getattr(self.planner, "last_usage", None),
                 final=list(tr.final) if tr.final else None,
             )
+            if tr.final is None and tr.transcript and all(_IDLE_WAIT.match(t) for t in tr.transcript):
+                # "wait 0" with nothing else: there is nothing to do until they say more. As a
+                # command it ran at once and asked again, eleven times in 11 s while a queued
+                # step waited behind it (16 Dec). It is "done for now".
+                tr.final = ("done", "")
             if gated:
                 ending = tr.final
                 again = again + 1 if tr.again else 0

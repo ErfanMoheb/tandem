@@ -147,3 +147,20 @@ async def test_a_bare_screenshot_from_the_planner_only_looks_and_saves_nothing()
     await asyncio.wait_for(runner.run("share that screenshot in the chat", "t1"), 5)
     assert platform.screenshots == []
     assert any("nothing was saved" in str(m.text) for m in runner.messages)
+
+
+async def test_a_bare_wait_while_they_talk_is_done_for_now_not_a_loop():
+    """16 Dec: with nothing left to do the planner wrote `wait 0` eleven times in 11 s while the
+    user spoke, and the step they had queued waited behind it."""
+    platform = FakePlatform()
+    planner = FakePlanner(['open "https://youtube.com"\n', "wait 0\n", "wait 0\n", "wait 0\n", 'done "ok"'])
+    runner, _bus = await runner_with(planner, platform)
+    runner.user_speaking = True
+    task = asyncio.create_task(runner.run("go to youtube.com", "t1"))
+    await asyncio.sleep(0.3)
+    calls = len(planner.calls) if hasattr(planner, "calls") else None
+    runner.user_speaking = False
+    out = await asyncio.wait_for(task, 5)
+    assert out.state == "done"
+    if calls is not None:
+        assert calls <= 3, calls

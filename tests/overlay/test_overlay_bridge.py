@@ -354,10 +354,10 @@ def test_without_captions_only_what_must_be_seen_is_written():
 # ---------------------------------------------------------------- pointer, teaching, drawings
 
 
-def test_an_action_is_outlined_and_pointed_at():
+def test_an_action_is_pointed_at_without_a_box_round_it():
     bridge, sink = make()
     bridge.handle(ActionStarted(Action(ActionKind.CLICK), Point(140.26, 55), "Save", Rect(100, 40, 80, 30)))
-    assert {"t": "outline", "x": 100, "y": 40, "w": 80, "h": 30} in sink.sent
+    assert "outline" not in sink.kinds()
     assert {"t": "point", "x": 140.3, "y": 55, "press": True} in sink.sent
     sink.sent.clear()
     bridge.handle(ActionStarted(Action(ActionKind.KEY, text="cmd+n")))

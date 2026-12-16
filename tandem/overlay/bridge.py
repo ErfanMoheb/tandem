@@ -206,8 +206,8 @@ class OverlayBridge:
             return
         self._cancel_home()
         self._set_pose("normal")
-        if ev.bounds is not None and ev.bounds.w < 900:
-            send({"t": "outline", **_box(ev.bounds)})
+        # (no outline box round the target: the pointer shows it, and on a page still loading the
+        # box framed an empty patch, 16 Dec; teaching keeps its outline)
         if ev.point is not None:
             send({"t": "point", "x": round(ev.point.x, 1), "y": round(ev.point.y, 1), "press": kind in _PRESSES})
 
