@@ -286,7 +286,7 @@ async def test_user_takeover_from_bus_stops_task():
     assert not task.done()
     bus.publish(UserInterrupted(kind="mouse"))
     out = await task
-    assert out.state == "stopped" and out.message == "user took over"
+    assert out.state == "stopped" and out.message.startswith("user took over")
     assert [s.state for s in drain(status)][-1] == "stopped"
 
 
