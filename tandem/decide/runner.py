@@ -1901,7 +1901,8 @@ class TaskRunner:
                     continue  # they are typing the answer to "OK to send it?"
                 if getattr(self.safety, "counting", False):
                     continue  # it pauses the countdown, which waits for them
-                self.request_stop("user took over")
+                how = f"{ev.kind} {ev.detail}".strip()
+                self.request_stop(f"user took over ({how})" if how else "user took over")
                 return
             if isinstance(ev, StopRequested):
                 self.request_stop(f"stopped ({ev.reason})")

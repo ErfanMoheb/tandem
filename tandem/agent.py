@@ -116,7 +116,8 @@ class Agent(AgentControl):
             from .safety.override import HumanOverride  # owned by the safety workstream
 
             override = HumanOverride(self.platform, self.bus,
-                                     close_watch=lambda: bool(getattr(self.safety, "counting", False)))
+                                     close_watch=lambda: bool(getattr(self.safety, "counting", False)),
+                                     speaking=lambda: self._speaking)
             self._background.append(asyncio.create_task(override.run()))
         except Exception as e:  # noqa: BLE001 - optional part; agent runs without it
             log.warning("human override not running: %s", e)

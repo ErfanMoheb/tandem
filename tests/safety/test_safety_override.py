@@ -160,3 +160,21 @@ def test_slow_drift_over_a_long_time_never_adds_up():
         ov.handle(UserInputEvent("mouse", 1000.0 + i * 400, action="move", x=100.0 + i * 5, y=100.0))
     assert q.empty()
 
+
+
+def test_while_talking_scrolls_and_drift_do_not_take_over_but_clicks_and_keys_do():
+    """16 Dec: scrolls and drift while giving an instruction cancelled it six times in one session."""
+    bus = EventBus()
+    q = bus.subscribe(UserInterrupted)
+    talking = [True]
+    ov = HumanOverride(FakePlatform(), bus, speaking=lambda: talking[0])
+    ov.handle(UserInputEvent(kind="mouse", action="scroll", at_ms=0))
+    for i in range(5):  # 200 pt of drift: more than the normal 140, less than while talking
+        ov.handle(UserInputEvent(kind="mouse", action="move", at_ms=10 + i * 50, x=100 + i * 50, y=100))
+    assert drain(q) == []
+    ov.handle(UserInputEvent(kind="mouse", action="click", at_ms=400, x=300, y=100))
+    ov.handle(UserInputEvent(kind="key", key="a", at_ms=500))
+    assert [e.kind for e in drain(q)] == ["mouse", "key"]
+    talking[0] = False  # long after they stopped talking, a scroll takes over again
+    ov.handle(UserInputEvent(kind="mouse", action="scroll", at_ms=5000))
+    assert [e.detail for e in drain(q)] == ["scroll"]

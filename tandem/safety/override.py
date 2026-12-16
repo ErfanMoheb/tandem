@@ -11,6 +11,10 @@ injected events) and publishes on the EventBus:
     run). Backends that cannot tell moves from clicks report action "" and keep the old rule.
     While `close_watch()` is true (a countdown to a risky action is on screen) a move of
     `close_move_pt` is enough: any movement then pauses the count.
+    While `speaking()` is true (and `after_speech_ms` after), the person is giving an
+    instruction, not taking over: a scroll is ignored and a bare move needs `speaking_move_pt`.
+    Clicks and keys still stop the task (16 Dec: drifts and scrolls while talking cancelled the
+    very steps being asked for, six times in one session).
   * StopRequested("double_escape") when Escape is pressed twice within `double_escape_ms`
     (default 1.0 s). A third press starts a new pair.
 
@@ -40,6 +44,9 @@ class HumanOverride:
         move_window_ms: float = 700.0,
         close_watch: Callable[[], bool] | None = None,
         close_move_pt: float = 6.0,
+        speaking: Callable[[], bool] | None = None,
+        speaking_move_pt: float = 450.0,
+        after_speech_ms: float = 1500.0,
     ) -> None:
         self.platform = platform
         self.bus = bus
@@ -49,6 +56,10 @@ class HumanOverride:
         self.move_window_ms = move_window_ms
         self.close_watch = close_watch
         self.close_move_pt = close_move_pt
+        self.speaking = speaking
+        self.speaking_move_pt = speaking_move_pt
+        self.after_speech_ms = after_speech_ms
+        self._spoke_at: float | None = None
         self._moves: list[tuple[float, float, float]] = []  # (at_ms, x, y) inside the window
         self._last_interrupt: dict[str, float] = {}
         self._last_escape: float | None = None
@@ -74,13 +85,33 @@ class HumanOverride:
             close = bool(self.close_watch and self.close_watch())
         except Exception:  # noqa: BLE001
             close = False
-        if travelled < (self.close_move_pt if close else self.move_takeover_pt):
+        need = self.close_move_pt if close else (
+            self.speaking_move_pt if self._talking(ev.at_ms) else self.move_takeover_pt)
+        if travelled < need:
             return False
         self._moves.clear()
         return True
 
+    def _talking(self, at_ms: float) -> bool:
+        """The person is giving an instruction (or just finished one)."""
+        try:
+            on = bool(self.speaking and self.speaking())
+        except Exception:  # noqa: BLE001
+            on = False
+        if on:
+            self._spoke_at = at_ms
+            return True
+        return self._spoke_at is not None and at_ms - self._spoke_at <= self.after_speech_ms
+
     def handle(self, ev: UserInputEvent) -> None:
         kind = ev.kind or "key"
+        if kind == "mouse" and ev.action == "scroll" and self._talking(ev.at_ms):
+            try:
+                counting = bool(self.close_watch and self.close_watch())
+            except Exception:  # noqa: BLE001
+                counting = False
+            if not counting:
+                return  # scrolling to look while talking is not taking over
         if kind == "mouse" and ev.action == "move" and not self._deliberate_move(ev):
             return
         last = self._last_interrupt.get(kind)
