@@ -139,6 +139,10 @@ class SafetyTable:
     entropy_risk: Risk = Risk.CONFIRM
     # words that mark a field as search (Enter there never sends)
     search_field_words: tuple[str, ...] = ()
+    # names of an email's body: Enter there starts a new line, it does not send
+    mail_body_words: tuple[str, ...] = ()
+    # names of an email's subject line (a multi-line field below one is the email's body)
+    subject_field_words: tuple[str, ...] = ()
     _cache: dict[str, object] = field(default_factory=dict, init=False, compare=False, repr=False)
 
     def phrases(self, name: str) -> PhraseSet:
@@ -325,6 +329,17 @@ MESSAGE_FIELD_WORDS = (
     "메시지", "답장", "댓글", "संदेश", "जवाब",
 )
 
+MAIL_BODY_WORDS = (
+    "message body", "email body", "e-mail body", "mail body", "nachrichtentext", "corps du message",
+    "cuerpo del mensaje", "corpo do e-mail", "corpo da mensagem", "corpo del messaggio", "berichttekst",
+    "текст письма", "本文", "正文", "본문",
+)
+
+SUBJECT_FIELD_WORDS = (
+    "subject", "add a subject", "betreff", "objet", "asunto", "assunto", "oggetto", "onderwerp", "тема",
+    "件名", "主题", "제목", "विषय",
+)
+
 SEARCH_FIELD_WORDS = (
     "search", "find", "filter", "jump to", "go to", "suche", "suchen", "rechercher",
     "buscar", "pesquisar", "cerca", "zoeken", "поиск", "検索", "搜索", "검색", "खोजें",
@@ -425,6 +440,8 @@ DEFAULT_TABLE = SafetyTable(
     message_field_words=MESSAGE_FIELD_WORDS,
     secure_field_words=SECURE_FIELD_WORDS,
     search_field_words=SEARCH_FIELD_WORDS,
+    mail_body_words=MAIL_BODY_WORDS,
+    subject_field_words=SUBJECT_FIELD_WORDS,
     shell_patterns=SHELL_PATTERNS,
     secret_patterns=SECRET_PATTERNS,
     control_roles=(
