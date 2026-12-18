@@ -2,6 +2,12 @@
 
 **You steer. Tandem pedals.**
 
+<p align="center">
+  <a href="https://www.producthunt.com/products/tandem-for-mac?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-tandem-for-mac">
+    <img alt="Tandem for Mac - Open-source Skydive alternative: a voice agent for your Mac | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1365455&theme=light">
+  </a>
+</p>
+
 Tandem is an open-source Skydive alternative for Mac: a voice computer-use agent that
 acts while you are still speaking, with the AI you choose. Press a shortcut, say what you want, and
 it clicks and types in your own apps on macOS.
