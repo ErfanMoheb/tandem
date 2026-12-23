@@ -10,8 +10,9 @@
 #                                     # is left in app/macos/build/release/Tandem.app (not installed)
 #
 # Signed with your "Developer ID Application" certificate when there is one, so macOS keeps the
-# permissions across rebuilds; otherwise ad-hoc signed (permissions must be granted again after
-# each rebuild). A release is also signed for notarization: hardened runtime and time stamp.
+# permissions across rebuilds; without one, with this Mac's own signature if you made it
+# (local-signing.sh), which does the same; otherwise ad-hoc signed (permissions must be granted
+# again after each rebuild). A release is also signed for notarization: hardened runtime and time stamp.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PROJECT="$(cd "$HERE/../.." && pwd)"
@@ -83,6 +84,25 @@ plutil -lint -s "$STAGE/Contents/Info.plist"
 
 IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
 SIGN=(codesign --force --sign "${IDENTITY:--}")
+SIGNED="${IDENTITY:+Developer ID Application}"
+LOCAL_KEYCHAIN="${TANDEM_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/tandem-signing.keychain-db}"
+LOCAL_SECRET="${TANDEM_SIGNING_SECRET:-$HOME/.config/tandem/signing-password}"
+if [ -z "$IDENTITY" ] && [ $RELEASE = 0 ] && [ -f "$LOCAL_KEYCHAIN" ] && [ -s "$LOCAL_SECRET" ]; then
+  security unlock-keychain -p "$(cat "$LOCAL_SECRET")" "$LOCAL_KEYCHAIN" 2>/dev/null || true
+  # codesign finds an identity only in the keychains that are searched: add this one for the build
+  SEARCHED=()
+  while IFS= read -r k; do SEARCHED+=("$k"); done < <(security list-keychains -d user | sed -n 's/^ *"\(.*\)"$/\1/p' | grep -vxF "$LOCAL_KEYCHAIN")
+  trap 'security list-keychains -d user -s ${SEARCHED[@]+"${SEARCHED[@]}"}' EXIT
+  security list-keychains -d user -s ${SEARCHED[@]+"${SEARCHED[@]}"} "$LOCAL_KEYCHAIN"
+  LOCAL_ID="$(security find-identity -p codesigning "$LOCAL_KEYCHAIN" | sed -n 's/^ *1) \([0-9A-F]\{40\}\) .*/\1/p' | head -1)"
+  LOCAL_SIGN=(codesign --force --sign "$LOCAL_ID")
+  if [ -n "$LOCAL_ID" ] && "${LOCAL_SIGN[@]}" "$BUILD/tandem-mic" 2> "$BUILD/codesign.log"; then
+    SIGN=("${LOCAL_SIGN[@]}")
+    SIGNED="this Mac's own signature"
+  else
+    echo "WARNING: this Mac's own signature could not be used ($(head -1 "$BUILD/codesign.log" 2>/dev/null)); signing ad hoc"
+  fi
+fi
 ENTITLED=()
 if [ $RELEASE = 1 ] && [ -n "$IDENTITY" ]; then
   # Apple's time stamp is needed for notarization; without a network the build still works
@@ -103,10 +123,20 @@ for exe in "${HELPERS[@]}"; do
 done
 "${SIGN[@]}" ${ENTITLED[@]+"${ENTITLED[@]}"} --identifier "$BUNDLE_ID" "$STAGE"
 codesign --verify --deep --strict "$STAGE"
-if [ -n "$IDENTITY" ]; then echo "signed with: Developer ID Application"; else echo "ad-hoc signed (no Developer ID certificate found)"; fi
+if [ -n "$SIGNED" ]; then echo "signed with: $SIGNED"; else echo "ad-hoc signed (no Developer ID certificate found)"; fi
 
 if [ $INSTALL = 0 ]; then echo "built: $STAGE ($(du -sh "$STAGE" | cut -f1 | tr -d ' '))"; exit 0; fi
-if pgrep -xq Tandem; then osascript -e 'tell application id "'"$BUNDLE_ID"'" to quit' >/dev/null 2>&1 || pkill -x Tandem || true; sleep 1; fi
+# macOS gave its permissions to what the old signature names. When the new app isn't that, they stay
+# switched on in System Settings and do nothing: clear them, so that Tandem asks again.
+if [ -d "$APP" ]; then
+  OLD="$(codesign -d -r- "$APP" 2>/dev/null | sed -n 's/^#* *designated => //p')"
+  if [ -z "$OLD" ] || ! codesign --verify -R="$OLD" "$STAGE" 2>/dev/null; then
+    tccutil reset All "$BUNDLE_ID" >/dev/null 2>&1 || true
+    echo "the signature is a new one: macOS will ask for Tandem's permissions again"
+  fi
+fi
+if [ -n "${TANDEM_FROM_APP:-}" ]; then pkill -x Tandem || true; sleep 1  # (an Apple event would need a permission)
+elif pgrep -xq Tandem; then osascript -e 'tell application id "'"$BUNDLE_ID"'" to quit' >/dev/null 2>&1 || pkill -x Tandem || true; sleep 1; fi
 rm -rf "$APP"
 cp -R "$STAGE" "$APP"
 echo "installed: $APP"
