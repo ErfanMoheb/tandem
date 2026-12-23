@@ -335,6 +335,13 @@ async def test_remove_it_clears_the_overlay_at_once_but_only_when_something_is_t
     assert await conductor.hear("Close this window please") != "dismiss"
 
 
+async def test_right_is_no_move_on_a_computer_that_has_just_started(monkeypatch):
+    """now_ms() counts from start-up, so "never" must not look like "a minute ago"."""
+    monkeypatch.setattr("tandem.live.conductor.now_ms", lambda: 60_000.0)
+    conductor, *_ = make()
+    assert await conductor.hear("Right.") == "ignore"
+
+
 async def test_spoken_moves_press_keys_and_right_alone_needs_something_to_steer():
     from tandem.core.events import ActionStarted
     from tandem.core.types import Action, ActionKind
