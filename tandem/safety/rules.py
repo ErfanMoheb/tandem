@@ -19,14 +19,15 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from ..core.persian import fold
 from ..core.types import Risk
 
 # ---------------------------------------------------------------- text matching
 
 
 def normalize(text: str) -> str:
-    """NFKC + casefold + straight apostrophes + collapsed whitespace."""
-    t = unicodedata.normalize("NFKC", text or "").casefold()
+    """NFKC + casefold + straight apostrophes + collapsed whitespace, and one Persian spelling."""
+    t = fold(unicodedata.normalize("NFKC", text or "")).casefold()
     t = t.replace("’", "'").replace("‘", "'").replace(" ", " ")
     return " ".join(t.split())
 
@@ -175,32 +176,35 @@ C = Risk.CONFIRM
 B = Risk.BLOCKED
 
 # ---------------------------------------------------------------- the default table
-# Languages: en, de, fr, es, pt, it, nl, ru, ja, zh, ko, hi. Add freely.
+# Languages: en, de, fr, es, pt, it, nl, ru, ja, zh, ko, hi, fa. Add freely.
 
 CONTROL_RULES: tuple[ControlRule, ...] = (
     ControlRule("send", C, (
         "send", "send now", "send message", "send email", "senden", "absenden", "envoyer",
         "enviar", "invia", "inviare", "verzenden", "versturen", "отправить", "送信", "发送",
-        "傳送", "보내기", "전송", "भेजें", "भेजना",
+        "傳送", "보내기", "전송", "भेजें", "भेजना", "ارسال", "ارسال پیام", "ارسال ایمیل", "بفرست", "فرستادن",
     )),
     ControlRule("submit", C, (
         "submit", "einreichen", "übermitteln", "soumettre", "valider", "invia modulo",
-        "indienen", "enviar formulario", "提交", "提出", "제출", "जमा करें",
+        "indienen", "enviar formulario", "提交", "提出", "제출", "जमा करें", "ثبت", "ثبت نهایی", "ثبت نام",
+        "ثبت درخواست", "تایید نهایی",
     )),
     ControlRule("post", C, (
         "post", "publish", "tweet", "share now", "go live", "veröffentlichen", "posten",
         "publier", "publicar", "pubblica", "pubblicare", "publiceren", "plaatsen",
-        "опубликовать", "投稿", "公開する", "发布", "發佈", "게시", "प्रकाशित करें",
+        "опубликовать", "投稿", "公開する", "发布", "發佈", "게시", "प्रकाशित करें", "انتشار", "منتشر کردن",
+        "پست کردن", "ارسال پست", "توییت", "اشتراک گذاری",
     )),
     ControlRule("delete", C, (
         "delete", "remove", "delete permanently", "löschen", "entfernen", "supprimer",
         "eliminar", "borrar", "excluir", "remover", "elimina", "cancella", "verwijderen",
-        "удалить", "削除", "删除", "刪除", "삭제", "हटाएं", "हटाएँ", "मिटाएं",
+        "удалить", "削除", "删除", "刪除", "삭제", "हटाएं", "हटाएँ", "मिटाएं", "حذف", "حذف کردن", "پاک کردن",
+        "پاک کن", "حذف دائمی",
     )),
     ControlRule("trash", C, (
         "trash", "move to trash", "move to bin", "in den papierkorb", "mettre à la corbeille",
         "mover a la papelera", "mover para a lixeira", "sposta nel cestino",
-        "verplaats naar prullenbak", "ゴミ箱に入れる", "移到废纸篓",
+        "verplaats naar prullenbak", "ゴミ箱に入れる", "移到废纸篓", "انتقال به سطل زباله", "انتقال به زباله دان",
     ), roles=("button", "menuitem", "toolbarbutton")),
     ControlRule("erase", C, (
         "erase", "wipe", "empty trash", "empty bin", "empty recycle bin", "factory reset",
@@ -208,12 +212,12 @@ CONTROL_RULES: tuple[ControlRule, ...] = (
         "format volume", "papierkorb entleeren", "löschen und zurücksetzen", "vider la corbeille",
         "effacer", "vaciar papelera", "vaciar la papelera", "esvaziar lixeira",
         "svuota cestino", "prullenbak legen", "очистить корзину", "ゴミ箱を空にする",
-        "清倒废纸篓", "휴지통 비우기",
+        "清倒废纸篓", "휴지통 비우기", "خالی کردن سطل زباله", "بازنشانی به تنظیمات کارخانه",
     )),
     ControlRule("discard", C, (
         "discard", "discard changes", "don't save", "do not save", "verwerfen", "nicht sichern",
         "nicht speichern", "ne pas enregistrer", "no guardar", "não salvar", "non salvare",
-        "niet bewaren", "не сохранять", "保存しない", "不存储", "不保存",
+        "niet bewaren", "не сохранять", "保存しない", "不存储", "不保存", "ذخیره نکن", "ذخیره نشود", "صرف نظر از تغییرات",
     )),
     ControlRule("purchase", C, (
         "buy", "buy now", "pay", "pay now", "purchase", "checkout", "check out",
@@ -223,31 +227,32 @@ CONTROL_RULES: tuple[ControlRule, ...] = (
         "payer", "commander", "passer la commande", "comprar", "pagar", "realizar pedido",
         "finalizar compra", "acquista", "paga", "kopen", "betalen", "afrekenen", "купить",
         "оплатить", "оформить заказ", "購入", "購入する", "支払う", "注文を確定", "购买",
-        "支付", "立即购买", "提交订单", "구매", "결제", "주문하기", "खरीदें", "भुगतान करें",
+        "支付", "立即购买", "提交订单", "구매", "결제", "주문하기", "खरीदें", "भुगतान करें", "پرداخت", "پرداخت نهایی",
+        "خرید", "خرید نهایی", "تکمیل خرید", "ثبت سفارش", "تسویه حساب",
     )),
     ControlRule("transfer", C, (
         "transfer", "send money", "wire transfer", "wire money", "transfer funds", "überweisen",
         "überweisung", "jetzt überweisen", "virement", "effectuer le virement", "transferir",
         "transferencia", "bonifico", "overmaken", "перевести", "振込", "送金", "转账", "이체",
-        "송금",
+        "송금", "انتقال وجه", "کارت به کارت", "واریز",
     )),
     ControlRule("confirm_payment", C, (
         "confirm payment", "confirm purchase", "confirm order", "confirm transfer",
         "authorize payment", "zahlung bestätigen", "kauf bestätigen", "confirmer le paiement",
         "confirmar pago", "confirmar pagamento", "conferma pagamento", "betaling bevestigen",
-        "подтвердить оплату", "支払いを確定", "确认支付", "결제 확인",
+        "подтвердить оплату", "支払いを確定", "确认支付", "결제 확인", "تایید پرداخت", "تایید خرید", "تایید سفارش",
     )),
     ControlRule("sign_approve", C, (
         "approve", "authorize", "authorise", "sign document", "sign and send", "sign contract",
         "e-sign", "adopt and sign", "genehmigen", "freigeben", "autorisieren", "unterschreiben",
         "approuver", "autoriser", "signer", "aprobar", "autorizar", "firmar", "aprovar",
         "assinar", "approva", "autorizza", "firma", "goedkeuren", "ondertekenen",
-        "одобрить", "подписать", "承認", "署名", "批准", "签署", "승인", "서명",
+        "одобрить", "подписать", "承認", "署名", "批准", "签署", "승인", "서명", "امضا", "امضا کردن", "تصویب",
     ), exact=("sign",)),
     ControlRule("uninstall", C, (
         "uninstall", "remove app", "delete app", "deinstallieren", "désinstaller",
         "desinstalar", "disinstalla", "verwijder app", "удалить приложение",
-        "アンインストール", "卸载", "제거",
+        "アンインストール", "卸载", "제거", "حذف برنامه", "حذف نصب",
     )),
     ControlRule("sign_out_everywhere", C, (
         "sign out of all", "sign out everywhere", "sign out of all devices",
@@ -255,14 +260,14 @@ CONTROL_RULES: tuple[ControlRule, ...] = (
         "log out of all devices", "log out of all sessions", "revoke all sessions",
         "end all sessions", "überall abmelden", "von allen geräten abmelden",
         "se déconnecter de tous les appareils", "cerrar sesión en todos los dispositivos",
-        "すべてのデバイスからログアウト", "退出所有设备",
+        "すべてのデバイスからログアウト", "退出所有设备", "خروج از همه دستگاه ها",
     )),
 )
 
 NEUTRAL_WORDS = (
     "undo", "restore", "recover", "put back", "rückgängig", "wiederherstellen",
     "zurücklegen", "annuler l'envoi", "restaurer", "deshacer", "restaurar", "ripristina",
-    "herstellen", "ongedaan maken", "восстановить", "元に戻す", "撤销", "還原", "실행 취소",
+    "herstellen", "ongedaan maken", "восстановить", "元に戻す", "撤销", "還原", "실행 취소", "بازگردانی", "بازیابی", "لغو ارسال",
 )
 
 KEY_RULES: tuple[KeyRule, ...] = (
@@ -326,23 +331,23 @@ MESSAGE_FIELD_WORDS = (
     "répondre", "réponse", "commentaire", "mensaje", "responder", "comentario", "mensagem",
     "messaggio", "rispondi", "commento", "bericht", "beantwoorden", "reactie", "сообщение",
     "ответить", "комментарий", "メッセージ", "返信", "コメント", "消息", "回复", "评论",
-    "메시지", "답장", "댓글", "संदेश", "जवाब",
+    "메시지", "답장", "댓글", "संदेश", "जवाब", "پیام", "پاسخ", "نظر", "دیدگاه", "کامنت", "جواب",
 )
 
 MAIL_BODY_WORDS = (
     "message body", "email body", "e-mail body", "mail body", "nachrichtentext", "corps du message",
     "cuerpo del mensaje", "corpo do e-mail", "corpo da mensagem", "corpo del messaggio", "berichttekst",
-    "текст письма", "本文", "正文", "본문",
+    "текст письма", "本文", "正文", "본문", "متن پیام", "متن ایمیل",
 )
 
 SUBJECT_FIELD_WORDS = (
     "subject", "add a subject", "betreff", "objet", "asunto", "assunto", "oggetto", "onderwerp", "тема",
-    "件名", "主题", "제목", "विषय",
+    "件名", "主题", "제목", "विषय", "موضوع",
 )
 
 SEARCH_FIELD_WORDS = (
     "search", "find", "filter", "jump to", "go to", "suche", "suchen", "rechercher",
-    "buscar", "pesquisar", "cerca", "zoeken", "поиск", "検索", "搜索", "검색", "खोजें",
+    "buscar", "pesquisar", "cerca", "zoeken", "поиск", "検索", "搜索", "검색", "खोजें", "جستجو", "جست و جو", "سرچ",
 )
 
 SECURE_FIELD_WORDS = (
@@ -353,7 +358,8 @@ SECURE_FIELD_WORDS = (
     "prüfnummer", "mot de passe", "code de sécurité", "numéro de carte", "contraseña",
     "clave", "número de tarjeta", "senha", "número do cartão", "parola d'ordine",
     "numero di carta", "wachtwoord", "kaartnummer", "пароль", "номер карты", "パスワード",
-    "暗証番号", "カード番号", "密码", "密碼", "卡号", "비밀번호", "카드 번호", "पासवर्ड",
+    "暗証番号", "カード番号", "密码", "密碼", "卡号", "비밀번호", "카드 번호", "पासवर्ड", "رمز عبور", "رمز", "گذرواژه", "پسورد",
+    "رمز دوم", "رمز پویا", "شماره کارت", "شماره شبا", "کد تایید", "کد ملی",
 )
 
 _R = r"(?:^|[\s;&|(`$])"  # command start: line start or after a separator

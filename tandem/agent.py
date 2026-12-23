@@ -16,6 +16,7 @@ import os
 import sys
 from dataclasses import dataclass, replace
 
+from .core import persian
 from .core.events import (
     ActionFinished,
     ActionStarted,
@@ -232,7 +233,7 @@ class Agent(AgentControl):
         return (self._confirm or "go on") if getattr(self.safety, "needs_yes", False) else ""
 
     async def steer(self, text: str) -> None:
-        if text.strip().lower().strip(".!") in _STOP_WORDS:
+        if text.strip().lower().strip(".!") in _STOP_WORDS or persian.fold(text).strip(" .!،") in persian.STOP:
             await self.stop()
             return
         if not self.conversation and self._needs_yes():  # (live mode has its own spoken yes and no)

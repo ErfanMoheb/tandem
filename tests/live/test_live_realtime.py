@@ -127,6 +127,36 @@ async def test_simple_steps_run_by_rule_while_the_rest_is_said(text, lines, firs
         assert planner.seen == []
 
 
+CHROME = 'open "Google Chrome"'
+
+
+@pytest.mark.parametrize("text, lines, first_by", [
+    # Persian puts the verb last, so a step is known to be whole one word later than in English
+    ("کروم رو باز کن بعد برو تو یوتیوب", [CHROME, YT], 5),
+    ("کروم رو باز کن و جیمیل رو باز کن", [CHROME, GM], 5),
+    ("کروم رو باز کن، یوتیوب رو باز کن.", [CHROME, YT], 5),
+    ("خب، لطفاً کروم رو باز کن و بعد برو توی جیمیل و بعدش برو تو یوتیوب", [CHROME, GM, YT], 7),
+    ("یوتیوب رو باز کن بعدش اسکرول کن پایین", [YT, "scroll down 3"], 5),
+    ("Chrome رو باز کن بعد YouTube رو باز کن", ['open "Chrome"', YT], 5),
+    ("یوتیوب رو باز کن", [YT], 4),
+])
+async def test_persian_steps_run_while_the_rest_is_said(text, lines, first_by):
+    async with Session(planner := Planner()) as s:
+        await s.say(text)
+        assert s.lines == lines
+        assert s.did[0][0] <= first_by
+        assert planner.seen == []
+
+
+@pytest.mark.parametrize("text", [
+    "نگفتم کروم رو باز کن", "کروم رو باز نکن", "بهش گفتم کروم رو باز کن که ببینه", "اگه کروم رو باز کنم چی میشه",
+])
+async def test_persian_talk_about_opening_opens_nothing_by_rule(text):
+    async with Session(planner := Planner()) as s:
+        await s.say(text)
+        assert s.lines == [] and planner.seen  # the planner hears it, and decides
+
+
 @pytest.mark.parametrize("text, line", [
     ("Close the tab.", "key cmd+w"),
     ("Scroll down.", "scroll down 3"),

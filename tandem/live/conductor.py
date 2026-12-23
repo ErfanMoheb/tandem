@@ -22,6 +22,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..core import persian
 from ..core.events import (
     ActionStarted,
     AgentSaid,
@@ -113,7 +114,7 @@ _CORRECTION = re.compile(
 
 def is_correction(text: str) -> bool:
     """True when the user is redirecting what is being done now, which should interrupt it."""
-    return bool(_CORRECTION.search(normalise(text)))
+    return bool(_CORRECTION.search(normalise(text))) or persian.is_correction(text)
 
 
 _DISMISS = re.compile(

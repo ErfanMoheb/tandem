@@ -21,6 +21,7 @@ import re
 
 from ..core.interfaces import IntentRouter, RouteResult
 from ..core.keys import parse_combo
+from ..core.persian import is_persian, to_command
 from ..core.protocol import CHROME_PROFILE, format_action
 from ..core.types import Action, ActionKind, AXSnapshot, Target, UIElement
 from .prompt import mod_key
@@ -353,6 +354,8 @@ class RuleRouter(IntentRouter):
         return res
 
     def _route(self, utterance: str, snapshot: AXSnapshot | None) -> RouteResult:
+        if is_persian(utterance):
+            utterance = to_command(utterance) or ""  # what it is not sure of is the planner's
         text = self._clean(utterance)
         if not text:
             return RouteResult([], 0.0, "")

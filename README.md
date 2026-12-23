@@ -247,6 +247,20 @@ One person has used it with a real voice, but no timings were recorded that way,
 often misheard. Soniox does better with accents than on-device hearing; you can add your own words under
 Help in the menu.
 
+## Persian (فارسی)
+
+This fork adds Persian. Say it the everyday way, and mix in English names if you like:
+
+- «کروم رو باز کن، بعدش برو تو یوتیوب»: Chrome opens while the rest is still being said
+- «اسکرول کن پایین»، «یه تب جدید باز کن»، «این تب رو ببند»، «ذخیره‌ش کن»
+- «وایسا» or «ولش کن» stops everything
+- before anything is sent, paid or deleted: «آره، بفرستش» or «نه»
+
+Buttons labelled in Persian («ارسال», «پرداخت», «حذف» ...) get the same countdown as English ones.
+
+To use it, start with `TANDEM_LANGUAGES=fa,en` and choose **Soniox** for hearing, which supports Persian;
+Apple's on-device recogniser has not been tried with it. What is covered and how it works: [docs/persian.md](docs/persian.md).
+
 ## Not good yet
 
 - Every step that needs planning waits for the AI, often a second or more.
