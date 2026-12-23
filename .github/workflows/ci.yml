@@ -21,3 +21,13 @@ jobs:
       - run: TANDEM_MACOS_LIVE=1 uv run pytest -m macos -k constants_match_quartz  # needs no permissions
       # macOS UI tests need Accessibility + Screen Recording permission, which CI runners
       # don't grant; run `pytest -m macos` locally.
+  build-app:
+    # The way README says to install it, so that a change which breaks the app is seen here first.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv venv --python 3.12 && uv pip install -e ".[macos,live,llm,mcp]"
+      - run: app/macos/build.sh --no-install
+      - run: codesign --verify --deep app/macos/build/Tandem.app && ls -R app/macos/build/Tandem.app/Contents/MacOS
+      - run: .venv/bin/tandem --help
