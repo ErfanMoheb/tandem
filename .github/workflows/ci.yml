@@ -31,3 +31,20 @@ jobs:
       - run: app/macos/build.sh --no-install
       - run: codesign --verify --deep app/macos/build/Tandem.app && ls -R app/macos/build/Tandem.app/Contents/MacOS
       - run: .venv/bin/tandem --help
+      # A build signed with the Mac's own signature is the same app to macOS as the one before it:
+      # that is what keeps the permissions when Tandem updates itself.
+      - run: |
+          export APP="$RUNNER_TEMP/Tandem.app"
+          app/macos/local-signing.sh
+          security list-keychains -d user > searched.txt
+          app/macos/build.sh | tee first.txt
+          grep "^signed with: this Mac's own signature" first.txt
+          codesign -d -r- "$APP" 2>/dev/null | tee old.txt
+          grep "certificate" old.txt
+          before="$(codesign -dvvv "$APP" 2>&1 | grep ^CDHash=)"
+          sed -i '' 's/You have the newest version/You have the very newest version/' app/macos/Sources/Updater.swift
+          app/macos/build.sh | tee second.txt
+          test "$before" != "$(codesign -dvvv "$APP" 2>&1 | grep ^CDHash=)"  # another program...
+          codesign -d -r- "$APP" 2>/dev/null | diff - old.txt                # ...and the same app
+          if grep "signature is a new one" second.txt; then exit 1; fi
+          security list-keychains -d user | diff - searched.txt
