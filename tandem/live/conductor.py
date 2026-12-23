@@ -225,7 +225,7 @@ class Conductor:
         self._recent_steps: deque[str] = deque(maxlen=6)
         self._notes: deque[str] = deque(maxlen=6)
         self._last_end_ms = float("-inf")  # when a task last ended: a conversation is going on
-        self._arrows_ms = 0.0  # when an arrow key was last pressed, by the user's words or the planner
+        self._arrows_ms = float("-inf")  # when an arrow key was last pressed, by the user's words or the planner
         self._task_arrows = False  # the running task has pressed arrow keys
         self._marks = 0  # drawings and canvas widgets on the overlay
         self._guiding = False  # the running task is teaching, step by step
