@@ -258,8 +258,9 @@ This fork adds Persian. Say it the everyday way, and mix in English names if you
 
 Buttons labelled in Persian («ارسال», «پرداخت», «حذف» ...) get the same countdown as English ones.
 
-To use it, start with `TANDEM_LANGUAGES=fa,en` and choose **Soniox** for hearing, which supports Persian;
-Apple's on-device recogniser has not been tried with it. What is covered and how it works: [docs/persian.md](docs/persian.md).
+To use it, choose **Soniox** for hearing in setup: it listens for English and Persian together here
+(`TANDEM_LANGUAGES`, by default `en,fa`). Apple's on-device recogniser has not been tried with Persian.
+What is covered and how it works: [docs/persian.md](docs/persian.md).
 
 ## Not good yet
 

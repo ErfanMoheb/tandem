@@ -259,7 +259,7 @@ async def build_live(
         if heard_by == "soniox":
             from ..hear.soniox import SonioxSpeech
 
-            hints = [h.strip() for h in os.environ.get("TANDEM_LANGUAGES", "en").split(",") if h.strip()]
+            hints = [h.strip() for h in os.environ.get("TANDEM_LANGUAGES", "en,fa").split(",") if h.strip()]
             more = None
             if os.environ.get("TANDEM_SCREEN_HINTS", "").lower() in ("1", "true", "yes", "on"):
                 # Opt-in: the short labels of the window in front go to the speech service as
