@@ -1,7 +1,7 @@
 # Persian
 
-Everything about the language is in one file, `tandem/core/persian.py`. The rest of Tandem calls it in
-five places.
+Spelling, simple orders and where a spoken step ends are in one file, `tandem/core/persian.py`. The names
+of risky buttons and the words for yes and no stand with those of the other languages, in `tandem/safety`.
 
 | Where | What it does in Persian |
 | --- | --- |
@@ -32,6 +32,7 @@ By unit tests and through the real live pipeline with scripted speech (`tests/co
 
 ## Adding words
 
-App and site names are in `_NAMES`, whole orders in `_PHRASES`, words that stop in `STOP`. Add a line and
+App and site names are in `_NAMES`, whole orders in `_PHRASES`, words that stop in `STOP` (all in
+`persian.py`); risky buttons in `safety/rules.py`, yes and no in `safety/answer.py`. Add a line and
 a test. If you are not sure that an order always means one thing, leave it out: the planner gets it in
 the user's own words.
