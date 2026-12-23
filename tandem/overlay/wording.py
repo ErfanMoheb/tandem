@@ -3,6 +3,7 @@ The wording is the design's (docs/design/spec.md, "Words on the strip")."""
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,6 +27,11 @@ _SITES = {
     "github": "GitHub", "linkedin": "LinkedIn", "chatgpt": "ChatGPT", "x": "X", "bbc": "BBC",
     "stackoverflow": "Stack Overflow", "imdb": "IMDb", "ebay": "eBay", "paypal": "PayPal",
 }
+
+
+def shortcut_label() -> str:
+    """The keys that turn listening on, as the app that started us knows them."""
+    return os.environ.get("TANDEM_SHORTCUT", "").strip() or "⌃⌥Space"
 
 
 def clip(text: str, n: int) -> str:

@@ -173,7 +173,7 @@ async def build_live(
     from ..hear.stream import StreamingSpeech
     from ..hear.transcribe import WhisperCppTranscriber
     from .conductor import Conductor
-    from .mode import LiveMode
+    from .mode import LiveMode, rest_seconds
 
     line = on_line or (lambda text: print(text, file=sys.stderr, flush=True))
     agent = build_agent(platform=platform, planner=planner, latency_log=latency_log, overlay=overlay)
@@ -273,6 +273,7 @@ async def build_live(
 
     rt.mode = LiveMode(agent, conductor, make_speech, on_line=line,
                        mic_check=mic_problem if mic_factory is None else None)
+    rt.mode.rest_s = rest_seconds()
     return rt
 
 

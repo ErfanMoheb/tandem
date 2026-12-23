@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from .wording import shortcut_label
+
 
 def _hex(code: str, a: float = 1.0) -> tuple[float, float, float, float]:
     code = code.lstrip("#")
@@ -225,7 +227,7 @@ def capsule(msg: dict[str, Any], *, answer_fits: bool = True) -> Capsule:
     if state == "stopped":
         return Capsule(glyph="normal", text=clip(text, MOST_IN_CAPSULE) if text.startswith("Not ") else "Stopped")
     if state == "off":
-        return Capsule(glyph="hollow", text="Off", hint="· ⌃⌥Space")
+        return Capsule(glyph="hollow", text="Off", hint=f"· {shortcut_label()}")
     if state == "countdown":
         act, phase = act_of(str(msg.get("what") or "")), msg.get("phase")
         if phase == "paused":

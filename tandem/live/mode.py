@@ -4,7 +4,8 @@
     microphone ──► Whisper (streaming) ──► SpeechPartial / SpeechFinal
     SpeechFinal ──► Conductor ──► start / change / stop / queue / answer / continue
 
-Off means the microphone is closed and nothing runs. The overlay shows which it is.
+Off means the microphone is closed and nothing runs. The overlay shows which it is. With `rest_s`
+set, it also turns itself off once nothing has been asked of it for that long.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from collections.abc import Callable, Coroutine
 from functools import partial
 from typing import Any
@@ -22,6 +24,7 @@ from ..core.events import (
     EventBus,
     HotkeyPressed,
     LiveState,
+    NeedsConfirmation,
     SpeechFinal,
     SpeechPartial,
     TaskStatus,
@@ -31,12 +34,21 @@ from ..core.interfaces import SpeechSource
 from ..core.protocol import without_typed
 from ..core.types import ActionKind, now_ms
 from ..decide.runner import is_stop_phrase
+from ..overlay.wording import shortcut_label
 from .clauses import ClauseCutter, is_command, looks_unfinished, strip_fillers
 from .conductor import Conductor
 
 log = logging.getLogger("tandem.live")
 
 MIC_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+
+
+def rest_seconds() -> float:
+    """TANDEM_REST_S: turn off after this long with nothing to do. 0, or anything unclear: never."""
+    try:
+        return max(0.0, float(os.environ.get("TANDEM_REST_S", "") or 0))
+    except ValueError:
+        return 0.0
 
 
 _WORD_MS = 300.0  # about how long a word takes to say, when the recogniser gives only the end
@@ -63,11 +75,14 @@ class LiveMode:
         self.retry_s, self.retry_most_s = 0.3, 5.0  # speech dropped out: the first wait, the longest
         self.steady_s = 2.0  # a new connection that lasts this long is a good one
         self.trouble_s, self.give_up_s = 3.0, 60.0  # without speech: say so, and stop trying
+        self.rest_s = 0.0  # nothing to do for this long: close the microphone (0: never)
+        self.rest_again_s = 1.0  # due while a task runs or somebody speaks: how soon to look again
         self._open_words: SpeechPartial | None = None  # heard, and not finished yet
         self._next_utterance = 0
         self._cutter = ClauseCutter()  # steps of the utterance being spoken
         self._utterance = -1  # whose words the steps handed out now are
         self._speech: asyncio.Task[None] | None = None
+        self._switching = asyncio.Lock()  # the shortcut may come while it turns itself off
         self._tasks: list[asyncio.Task[Any]] = []
 
     async def run(self, *, start_on: bool = True) -> None:
@@ -77,7 +92,9 @@ class LiveMode:
         heard = self.bus.subscribe(SpeechPartial, SpeechFinal)
         log_q = self.bus.subscribe(TaskStatus, AgentSaid, ActionStarted)
         timing = self.bus.subscribe(SpeechFinal, ActionStarted)
+        worked = self.bus.subscribe(LiveState, ActionStarted, AgentSaid, NeedsConfirmation)
         self._tasks = [
+            asyncio.create_task(self._rest(worked)),
             asyncio.create_task(self._follow(self.bus.subscribe(SpeechPartial, SpeechFinal))),
             asyncio.create_task(self._keep_going("conductor", self.conductor.watch)),
             asyncio.create_task(self._keep_going("listening", partial(self._listen, heard))),
@@ -100,6 +117,14 @@ class LiveMode:
             await asyncio.gather(*self._tasks, return_exceptions=True)
 
     async def turn_on(self) -> None:
+        async with self._switching:
+            await self._turn_on()
+
+    async def turn_off(self, *, announce: bool = True) -> None:
+        async with self._switching:
+            await self._turn_off(announce)
+
+    async def _turn_on(self) -> None:
         if self.on:
             return
         if self.mic_check is not None:
@@ -116,7 +141,33 @@ class LiveMode:
         self.bus.publish(LiveState("listening"))
         self.on_line("live mode ON: listening")
 
-    async def turn_off(self, *, announce: bool = True) -> None:
+    async def _rest(self, q: asyncio.Queue[Any]) -> None:
+        """Turn off when nothing has been done or said for `rest_s`. Talk that is not for Tandem
+        does not count: a microphone left on beside a conversation is what this is for."""
+        clock = asyncio.get_running_loop().time
+        due, was_on = 0.0, False
+        while True:
+            if self.on and not was_on:
+                due = clock() + self.rest_s
+            was_on = self.on
+            armed = self.on and self.rest_s > 0
+            try:  # (never 0: that gives up without looking at what is waiting in the queue)
+                ev = await asyncio.wait_for(q.get(), max(0.001, due - clock()) if armed else None)
+            except TimeoutError:
+                words = self._open_words
+                speaking = words is not None and now_ms() - words.at_ms < self.silence_s * 1000
+                if speaking or self.agent.running_instruction():
+                    due = clock() + self.rest_again_s
+                elif self.on:
+                    self.on_line(f"nothing to do for {self.rest_s:g} s")
+                    await self.turn_off()
+                continue
+            if isinstance(ev, LiveState):  # ("listening" also comes after talk that was ignored)
+                was_on = was_on and ev.state != "off"
+            elif not isinstance(ev, ActionStarted) or ev.action.kind not in (ActionKind.IGNORE, ActionKind.WAIT):
+                due = clock() + self.rest_s
+
+    async def _turn_off(self, announce: bool) -> None:
         was_on, self.on = self.on, False
         if self._speech is not None:
             self._speech.cancel()
@@ -199,7 +250,7 @@ class LiveMode:
         self.on = False
         self.bus.publish(LiveState("off"))
         self.bus.publish(Trouble("I can't hear you right now.",
-                                 "The speech service dropped out. Press ⌃⌥Space to try again."))
+                                 f"The speech service dropped out. Press {shortcut_label()} to try again."))
 
     async def _follow(self, q: asyncio.Queue[Any]) -> None:
         """Remember what was heard last, at once (`_listen` may be busy with earlier words)."""

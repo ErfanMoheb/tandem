@@ -29,7 +29,7 @@ from ..core.events import (
     Trouble,
 )
 from ..core.types import ActionKind
-from .wording import choices_in, describe, trouble_for
+from .wording import choices_in, describe, shortcut_label, trouble_for
 from .words import Words
 
 THINKING_S = 1.2  # nothing to show for this long: say "Thinking"
@@ -211,7 +211,7 @@ class Strip:
             self.speaking = self.busy = False
             self._set_step("")
             if was_on:
-                self._say("off", text="Off. Press ⌃⌥Space when you need me.", hold=1.6)
+                self._say("off", text=f"Off. Press {shortcut_label()} when you need me.", hold=1.6)
         elif state == "listening":
             if not self.on:
                 self.notice = None

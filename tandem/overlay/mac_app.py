@@ -67,6 +67,9 @@ from .place import Bar, blockers, choose_home, homes, label_place, menu_bar, new
 RIGHT_OPTION_KEYCODE = 61
 ESC_KEYCODE = 53
 DOUBLE_TAP_S = 0.45
+# "0" from the app when the shortcut is another one: two taps of Option while writing must not
+# open the microphone.
+DOUBLE_TAP = os.environ.get("TANDEM_DOUBLE_TAP", "1") != "0"
 
 # drawings the user asked for (circle, arrow, name tag...): colour name -> (r, g, b)
 PALETTE = {
@@ -1746,6 +1749,8 @@ class Overlay:
 
     # ------------------------------------------------------------ hotkey
     def on_flags(self, event: Any) -> None:
+        if not DOUBLE_TAP:
+            return
         if event.keyCode() != RIGHT_OPTION_KEYCODE:
             self._last_opt_down = 0.0  # another modifier in between: not a double tap
             return
