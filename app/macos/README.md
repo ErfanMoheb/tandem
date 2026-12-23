@@ -1,15 +1,21 @@
-# Tandem.app (macOS menu-bar app)
+# Tandem.app
 
 A small app that owns what a terminal can't give reliably: the four macOS permissions, a global
-shortcut, and a place in the menu bar. It runs the Tandem core (`tandem live --control`) as a
+shortcut, and a button on the screen, in the Dock and in the menu bar. It runs the Tandem core (`tandem live --control`) as a
 child process, so macOS counts the core's microphone, accessibility and screen use as Tandem's own.
 
+- **Control window** (`ControlPanel.swift`): a small window over everything with one button, Start or
+  Pause, and what Tandem is doing. It never takes the keyboard or makes Tandem the app in front. Drag
+  it anywhere; the cross hides it, and clicking Tandem in the Dock (or opening it again) brings it back.
 - **Shortcut:** Control-Option-Space turns listening on and off.
+- **Turning itself off:** after a minute in which nothing was asked of it, the microphone is closed.
+  Talk that is not for Tandem does not count. Settings > General: 1 minute, 5 minutes, or never. (The
+  core's `TANDEM_REST_S`; without the app the default is never.)
 - **Permissions:** on first start a window lists Microphone, Accessibility, Screen Recording and
   Input Monitoring (optional), each with an Allow button. Screen Recording needs one restart of
   the app after it is granted.
-- **Menu:** Start/Stop Listening, the current state, Show Captions, Permissions…, Open Log
-  (`~/Library/Logs/Tandem/tandem.log`), Restart Tandem, Quit.
+- **Menu:** the current state, Start/Pause Listening, Pace, what Tandem remembers, Settings, the
+  control window, Update, Help (with the log, `~/Library/Logs/Tandem/tandem.log`), Quit.
 - **Models:** `defaults write dev.tandem.Tandem planner anthropic:claude-sonnet-5-5` (also `talker`,
   `whisper`, and `speech`: `apple`, `soniox` or `whisper`; not set: the core chooses).
 - **API keys** are kept in the login keychain (service `dev.tandem.Tandem`) and given to the core
@@ -54,6 +60,21 @@ Settings (checked once a second). Quit midway and setup opens on the same step a
 
 This build runs the core from this checkout's `.venv` (`defaults write dev.tandem.Tandem projectDir
 /path` points it elsewhere), so Python changes need only "Restart Tandem".
+
+### Updating, and keeping the permissions
+
+"Update Tandem…" in the menu, or Update in Settings > General, runs `update.sh`: it brings this checkout
+up to date with its branch, builds, puts the new app in the old one's place and opens it. Files changed
+by hand are left alone (it stops and says so). The log is `~/Library/Logs/Tandem/update.log`.
+
+macOS ties the permissions to the signature. An ad-hoc signature is new with every build, so without a
+Developer ID run this once:
+
+    app/macos/local-signing.sh            # --remove takes it away again
+
+It makes a self-signed certificate in a keychain of its own, for this Mac only, and `build.sh` signs with
+it from then on. Its password is in `~/.config/tandem/signing-password`: whoever can read your files
+could sign another program as Tandem, which would then have Tandem's permissions.
 
 ## Build for other Macs (release)
 

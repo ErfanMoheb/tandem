@@ -81,6 +81,10 @@ It can also look things up and write them into a document, rename files, arrange
 follow-up, and draw a timer or an arrow on the screen. Say "stop", or press Escape twice, to end
 whatever it is doing.
 
+**You decide when it listens.** A small window stays on the screen with one button, **Start** or
+**Pause**. Tandem starts paused, and after a minute in which you asked for nothing it closes the
+microphone by itself (change that in Settings). Hidden the window? Click Tandem in the Dock.
+
 **How it works.** Tandem turns the window in front into a short text list of its buttons, fields and
 text, sends that with your words to the AI you chose, and runs each step the AI writes the moment it
 is complete. Today Tandem reads the screen through the accessibility tree and screenshots; live screen

@@ -138,6 +138,33 @@ again.setShortcut = { _ in true }
 again.use(.second)
 check(again.canContinue && Shortcut.saved(in: defaults) == .second, "a free one is")
 check(Shortcut.standard.label == "⌃⌥Space" && Shortcut.standard.menuKey == " ", "how it is written")
+check(Core.listening(.standard, rest: "60") == ["TANDEM_SHORTCUT": "⌃⌥Space", "TANDEM_DOUBLE_TAP": "0", "TANDEM_REST_S": "60"],
+      "two taps of Option do nothing when another shortcut was chosen")
+check(Core.listening(.rightOptionTwice, rest: "0")["TANDEM_DOUBLE_TAP"] == "1", "and work when it is the one")
+
+// --- the control window: its button always does what it says, in every state the core reports
+func look(_ state: String, step: String = "", trouble: String? = nil, hearing: Bool = false, coming: Bool = false,
+          updating: Bool = false) -> ControlLook {
+    ControlLook.of(state: state, step: step, trouble: trouble, hearing: hearing, coming: coming, updating: updating, shortcut: "⌃⌥T")
+}
+for state in ["off", "stopped", "setup", "starting"] { check(!look(state).isOn && look(state).light == .off, "\(state): Start") }
+for state in ["listening", "working", "thinking", "acting", "confirm", "paused"] {
+    check(look(state).isOn && look(state).light != .off, "\(state): Pause")
+}
+check(look("off").detail.contains("Microphone off") && look("off").detail.contains("⌃⌥T"), "off: says so, and the shortcut that was chosen")
+check(look("starting", coming: true).isOn, "asked for while it loads: Pause takes it back")
+check(look("listening", hearing: true).title != look("listening").title, "it shows that words arrive")
+check(look("working", step: "Opening Mail").detail == "Opening Mail" && !look("working").detail.isEmpty, "what it is doing")
+let deaf = look("off", trouble: "Can’t hear")
+check(deaf.light == .stuck && deaf.detail == "Can’t hear" && !deaf.isOn, "trouble is said")
+check(look("off", trouble: "x", updating: true).title.hasPrefix("Updating"), "an update is said first")
+
+// --- updating from inside the app
+check(Updater.phase(after: 0) == .newest, "nothing newer")
+for code: Int32 in [1, 3, 4, 15] {
+    guard case .failed(let why) = Updater.phase(after: code) else { check(false, "exit \(code) is a failure"); continue }
+    check(!why.isEmpty, "exit \(code) is explained")
+}
 
 // --- the first request
 var started = 0

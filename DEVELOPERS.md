@@ -52,7 +52,7 @@ More detail, with the decisions and measurements behind them: [docs/notes/live.m
 
 | Path | What |
 | --- | --- |
-| `app/macos/` | The menu-bar app and setup window in Swift, the microphone (`Mic/`) and speech (`Speech/`) helpers, and the [build and release notes](app/macos/README.md) |
+| `app/macos/` | The app in Swift (control window, menu bar, setup, Settings), the microphone (`Mic/`) and speech (`Speech/`) helpers, and the [build and release notes](app/macos/README.md) |
 | `tandem/core/` | Contracts shared by everything: types, the platform interface, the line protocol, events. Additive changes only |
 | `tandem/live/`, `tandem/hear/` | Listening, speech-to-text, and deciding when a step may start |
 | `tandem/decide/` | Prompt, router, runner, and the planner adapters (`planners/`: Anthropic, ChatGPT, OpenAI-compatible, Responses API, plugins) |

@@ -36,6 +36,8 @@ final class Core {
     var providerToken: (name: String, value: String)?
     /// While Claude Code is the planner (`claude-code:...`): the absolute path of `claude`.
     var claudeBin: String?
+    /// What turns listening on: named on the screen, and two taps are the core's to notice.
+    var shortcut = Shortcut.standard
 
     init() {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Tandem")
@@ -59,6 +61,8 @@ final class Core {
         if let d = UserDefaults.standard.string(forKey: "projectDir"), !d.isEmpty { return d }
         return (Bundle.main.object(forInfoDictionaryKey: "TandemProjectDir") as? String) ?? ""
     }
+
+    static let restDefault = "60"
 
     static func setting(_ key: String, default value: String) -> String {
         let v = UserDefaults.standard.string(forKey: key) ?? ""
@@ -129,6 +133,11 @@ final class Core {
         return p
     }
 
+    /// How listening is turned on, and when it turns itself off (seconds; "0": never).
+    static func listening(_ shortcut: Shortcut, rest: String) -> [String: String] {
+        ["TANDEM_SHORTCUT": shortcut.label, "TANDEM_DOUBLE_TAP": shortcut.isDoubleTap ? "1" : "0", "TANDEM_REST_S": rest]
+    }
+
     /// Writing to a core that has just died must be an error, not a signal that ends the app.
     private static func ignoreBrokenPipe(_ pipe: Pipe) {
         _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -148,6 +157,7 @@ final class Core {
         }
         var env = p.environment ?? [:]
         env["TANDEM_SPEED"] = Core.setting("speed", default: "balanced")
+        env.merge(Core.listening(shortcut, rest: Core.setting("rest", default: Core.restDefault))) { $1 }
         // Off unless the user turns it on: it sends words from the screen to the speech service.
         env["TANDEM_SCREEN_HINTS"] = UserDefaults.standard.bool(forKey: "screenHints") ? "1" : "0"
         // the microphone with echo cancellation: the core starts this helper and reads its audio

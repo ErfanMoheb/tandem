@@ -33,7 +33,7 @@ enum Provider: String, CaseIterable, Identifiable {
         case .anthropic: return "With an Anthropic key. The one I know best"
         case .openai: return "With an OpenAI key. Newer here, and less tried"
         case .openrouter: return "One key for most models. Newer here, and less tried"
-        case .soniox: return "More accurate, better with names. Needs a key"
+        case .soniox: return "Better with accents, names and Persian. Needs a key"
         }
     }
 

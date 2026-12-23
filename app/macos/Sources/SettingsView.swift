@@ -242,6 +242,12 @@ final class SettingsModel: ObservableObject {
         set { change("speed", newValue) }
     }
 
+    /// Seconds without anything to do after which the microphone is closed; "0": never.
+    var rest: String {
+        get { services.defaults.string(forKey: "rest") ?? Core.restDefault }
+        set { change("rest", newValue) }
+    }
+
     var screenNames: Bool {
         get { services.defaults.bool(forKey: "screenHints") }
         set { change("screenHints", newValue) }
@@ -382,6 +388,7 @@ private struct Footnote: View {
 
 private struct GeneralPane: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject var updater = Updater.shared
 
     var body: some View {
         RowGroup {
@@ -393,6 +400,15 @@ private struct GeneralPane: View {
             if let problem = model.shortcutProblem {
                 Trouble(problem)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            Hairline()
+            SettingRow(title: "Turn the microphone off", subtitle: "By itself, when you haven’t asked for anything") {
+                Picker("Turn the microphone off", selection: Binding(get: { model.rest }, set: { model.rest = $0 })) {
+                    Text("After 1 minute").tag("60")
+                    Text("After 5 minutes").tag("300")
+                    Text("Only when I do it").tag("0")
+                }
+                .labelsHidden().fixedSize()
             }
             Hairline()
             SettingRow(title: "Pace", subtitle: "Deliberate stops on each control before using it") {
@@ -411,6 +427,14 @@ private struct GeneralPane: View {
             if let problem = model.loginProblem {
                 Trouble(problem)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 10)
+            }
+        }
+        if Updater.isOffered || updater.phase != .idle {
+            RowGroup {
+                SettingRow(title: "Tandem \(Updater.version)", subtitle: updater.words) {
+                    Button(updater.phase == .working ? "Updating…" : "Update", action: updater.start)
+                        .buttonStyle(PillButton(height: 28)).disabled(updater.phase == .working)
+                }
             }
         }
         Footnote("Before sending, deleting or buying, I always ask.")
@@ -455,7 +479,7 @@ private struct ProviderRow: View {
     private var subtitle: String {
         guard entry.isSaved else {
             if chosen { return "No key. I can’t \(entry.provider == .soniox ? "hear" : "think") without one" }
-            return entry.provider == .anthropic ? "The one I know best" : entry.provider == .soniox ? "More accurate, better with names" : "Newer here, and less tried"
+            return entry.provider == .anthropic ? "The one I know best" : entry.provider == .soniox ? "Better with accents, names and Persian" : "Newer here, and less tried"
         }
         return "Key ends in \(entry.ending)" + (chosen && entry.provider != .soniox ? ". Used for everything" : "")
     }
@@ -590,7 +614,7 @@ private struct HearingPane: View {
         }
         Footnote(soniox
             ? "While I’m listening, Soniox gets your microphone audio, the names of your installed apps and the words in your list below."
-            : "Your voice stays on this Mac. Only the words go to your AI.")
+            : "Your voice stays on this Mac. Only the words go to your AI. If I often get your words wrong, or you speak Persian, choose Soniox.")
         RowGroup {
             SettingRow(title: "Microphone", subtitle: model.services.microphone()) {
                 Button("Change…") { model.services.open(Services.soundInputPage) }.buttonStyle(PillButton(height: 28))

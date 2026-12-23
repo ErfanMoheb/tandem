@@ -77,7 +77,6 @@ final class SetupWindow: NSObject, NSWindowDelegate {
             if model.step == .tryIt { model.go(.tryIt) }  // it starts the core again
         }
         if let step { model?.go(step) }
-        NSApp.setActivationPolicy(.regular)  // in the Dock while it's open, so it can be found again
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         timer?.invalidate()
@@ -113,7 +112,6 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         if model?.step == .end, model?.leaving == false { UserDefaults.standard.set(true, forKey: "setupDone") }
         window = nil
         model = nil
-        NSApp.setActivationPolicy(.accessory)
         onClosed()
     }
 }
@@ -123,6 +121,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let keys = KeyPresses()
     let model = SettingsModel(.live)
+    var onClosed: () -> Void = {}
+    var isOpen: Bool { window?.isVisible ?? false }
 
     func show(_ pane: SettingsPane? = nil) {
         model.refresh()
@@ -147,5 +147,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         keys.stop()
         if model.recording { model.toggleRecording() }
+        onClosed()
     }
 }

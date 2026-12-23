@@ -6,6 +6,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let core = Core()
     private let setup = SetupWindow()
     private lazy var settings = SettingsWindow()
+    private let panel = ControlPanel()
+    private let menu = NSMenu()
+    private var lastInFront = NSWorkspace.shared.frontmostApplication  // the last app in front that isn't Tandem
+    private var steppingAside = false
     private var hotKey: HotKey?
     private var shortcut = Shortcut.saved(in: .standard)
     private var shortcutTaken = false
@@ -19,11 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let toggleItem = NSMenuItem(title: "Start Listening", action: #selector(toggle), keyEquivalent: "")
     private let paceMenu = NSMenu()
+    private let panelItem = NSMenuItem(title: "Show the Start Button", action: #selector(togglePanel), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         NSApp.mainMenu = mainMenu()
         shortcutTaken = !register(shortcut)
+        core.shortcut = shortcut
+        connectPanel()
 
         core.onMessage = { [weak self] in self?.handle($0) }
         core.onExit = { [weak self] in self?.coreStopped($0) }
@@ -32,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 if app?.bundleIdentifier == "com.apple.Notes" { self?.setup.model?.notesIsOpen() }
+                if note.name == NSWorkspace.didActivateApplicationNotification, app != .current { self?.lastInFront = app }
             }
         }
         setup.prepare = { [weak self] in self?.connect($0) }
@@ -40,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.model.onMenuChange = { [weak self] in self?.render() }
         settings.model.onEditWords = { [weak self] in self?.editVocabulary() }
         settings.model.setShortcut = { [weak self] in self?.change(to: $0) ?? false }
+        settings.onClosed = { [weak self] in self?.stepAsideSoon() }
+        Updater.shared.onChange = { [weak self] in self?.updateChanged() }
 
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.renewToken() }
         // a plugin's sign-in (key, OAuth or none) is in its manifest: read the list before deciding
@@ -68,6 +78,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             render()
             showWhatIsMissing()
         }
+    }
+
+    // MARK: the control window and the Dock
+
+    private func connectPanel() {
+        panel.model.onToggle = { [weak self] in self?.toggle() }
+        panel.model.onMenu = { [weak self] in
+            // (after the click has ended: the menu runs its own loop)
+            DispatchQueue.main.async { self?.menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+        }
+        panel.model.onHide = { [weak self] in self?.showPanel(false) }
+        if !UserDefaults.standard.bool(forKey: "panelHidden") { panel.show() }
+    }
+
+    private func showPanel(_ on: Bool) {
+        UserDefaults.standard.set(!on, forKey: "panelHidden")
+        if on { panel.show() } else { panel.hide() }
+        render()
+    }
+
+    @objc private func togglePanel() { showPanel(!panel.isVisible) }
+
+    /// Clicked in the Dock, or opened again from Applications.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showPanel(true)
+        return true
+    }
+
+    /// Without a window of its own open, Tandem must never be the app in front: "open a new tab"
+    /// would be meant for Tandem.
+    func applicationDidBecomeActive(_ notification: Notification) { stepAsideSoon() }
+
+    private func stepAsideSoon() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, NSApp.isActive, !self.setup.isOpen, !self.settings.isOpen else { return }
+            if let app = self.lastInFront, app != .current, !app.isTerminated {
+                NSApp.yieldActivation(to: app)
+                if app.activate(from: .current) { return }
+            }
+            self.steppingAside = true  // no app to go back to: macOS chooses one when this one hides
+            NSApp.hide(nil)
+        }
+    }
+
+    func applicationDidHide(_ notification: Notification) {
+        guard steppingAside else { return }
+        steppingAside = false
+        NSApp.unhideWithoutActivation()  // so that VoiceOver still finds the control window
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        add(toggleItem.title, #selector(toggle), to: menu)
+        add("Settings…", #selector(openSettings), to: menu)
+        return menu
+    }
+
+    private func updateChanged() {
+        if case .failed(let why) = Updater.shared.phase { NSLog("Tandem: %@", why) }
+        render()
+    }
+
+    @objc private func update() {
+        Updater.shared.start()
+        settings.show(.general)  // it says there how it went
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -123,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setupClosed() {
         if isReady, !core.isRunning, UserDefaults.standard.bool(forKey: "setupDone") { startCore() }
         render()
+        stepAsideSoon()
     }
 
     // MARK: the shortcut
@@ -139,7 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             shortcutTaken = !register(shortcut)
             return false
         }
+        let changed = new != shortcut
         (shortcut, shortcutTaken) = (new, false)
+        core.shortcut = new
+        if changed, core.isRunning { restart() }  // the core watches for two taps, and names the keys on screen
         render()
         return true
     }
@@ -155,7 +234,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: menu
 
     private func buildMenu() {
-        let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
         statusLine.isEnabled = false
@@ -172,6 +250,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(pace)
         add("What Tandem Remembers…", #selector(openMemory), to: menu)
         add("Settings…", #selector(openSettings), ",", to: menu)
+        panelItem.target = self
+        menu.addItem(panelItem)
+        if Updater.isOffered { add("Update Tandem…", #selector(update), to: menu) }
         menu.addItem(.separator())
         let help = NSMenuItem(title: "Help", action: nil, keyEquivalent: "")
         let helpMenu = NSMenu()
@@ -191,7 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    /// Never seen for a menu-bar app, but without it ⌘V would not paste a key into a field.
+    /// Seen only while Settings or the setup is open; without it ⌘V would not paste a key into a field.
     private func mainMenu() -> NSMenu {
         let main = NSMenu()
         let app = NSMenu(), edit = NSMenu(title: "Edit"), window = NSMenu(title: "Window")
@@ -214,7 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: what it shows
 
-    private var isOn: Bool { !["off", "starting", "stopped", "setup"].contains(state) }
+    private var isOn: Bool { ControlLook.isOn(state) }
 
     /// The picture in the menu bar. Solid means busy: front is you, back is Tandem.
     private var glyph: String {
@@ -247,7 +328,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var waitingToDraw = false
 
     private func render() {
-        toggleItem.title = isOn ? "Stop Listening" : "Start Listening"
+        let look = ControlLook.of(state: state, step: step, trouble: trouble, hearing: hearing, coming: wantsListening,
+                                  updating: Updater.shared.phase == .working, shortcut: shortcut.label)
+        if panel.model.look != look { panel.model.look = look }
+        panelItem.state = panel.isVisible ? .on : .off
+        toggleItem.title = look.isOn ? "Pause Listening" : "Start Listening"
         toggleItem.keyEquivalent = shortcut.menuKey
         toggleItem.keyEquivalentModifierMask = shortcut.menuFlags
         statusLine.title = status
@@ -459,6 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startCore()
         } else if state == "starting" {
             wantsListening.toggle()
+            render()
         } else {
             core.send("toggle")
         }
@@ -510,5 +596,5 @@ if let i = CommandLine.arguments.firstIndex(of: "--mic-test"), CommandLine.argum
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.accessory)  // menu bar only: no Dock icon
+app.setActivationPolicy(.regular)  // in the Dock, so it can be found when the menu bar has no room for it
 app.run()

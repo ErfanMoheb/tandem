@@ -224,6 +224,11 @@ enum Pictures {
         settings("settings-permissions", .permissions, owner())
         shoot("settings-memory-forget-everything", CGSize(width: 400, height: 136), ForgetEverything(count: 4) { _ in })
 
+        Updater.shared.pretend(.working)
+        settings("settings-general-updating", .general, owner())
+        Updater.shared.pretend(.idle)
+        shoot("control", CGSize(width: 390, height: 700), ControlSheet())
+
         // the menu-bar icon at 1x, 4x, on both bars
         shoot("menubar", CGSize(width: 360, height: 360), MenuBarSheet())
         for f in [file, broken] { try? FileManager.default.removeItem(at: f) }

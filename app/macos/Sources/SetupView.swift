@@ -621,7 +621,7 @@ private struct EndStep: View {
                             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.windowBg))
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("I’m in the menu bar when you need me").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text("The Start button stays on your screen").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
                         Text("Next time, try “show me how to…” and I’ll point instead of clicking.")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                     }
