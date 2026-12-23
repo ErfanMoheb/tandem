@@ -198,6 +198,8 @@ class AppOpener:
         return False, f"Chrome did not come to the front within {timeout_s:g}s"
 
     def open(self, target: OpenTarget, timeout_s: float = 5.0) -> tuple[bool, str]:
+        if target.kind == "profile":  # needs no AppKit
+            return self._profile(target.value, timeout_s)
         from AppKit import NSURL, NSWorkspace
 
         ws = NSWorkspace.sharedWorkspace()
@@ -213,8 +215,6 @@ class AppOpener:
                 if r.returncode == 0:
                     return True, ""
             return (True, "") if ws.openURL_(url) else (False, f"could not open {target.value}")
-        if target.kind == "profile":
-            return self._profile(target.value, timeout_s)
         if target.kind == "file":
             import os
 
