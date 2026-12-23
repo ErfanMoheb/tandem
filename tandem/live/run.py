@@ -190,7 +190,8 @@ async def build_live(
     heard_by = await choose_speech(stt, line)
     transcriber = None
     if heard_by == "whisper":
-        language = "en" if whisper.endswith(".en") else "auto"
+        spoken = [h.strip() for h in os.environ.get("TANDEM_LANGUAGES", "").split(",") if h.strip()]
+        language = "en" if whisper.endswith(".en") else spoken[0] if len(spoken) == 1 else "auto"
         transcriber = WhisperCppTranscriber(whisper, language=language)
         line(f"speech: local Whisper, loading {whisper} ... (your microphone audio stays on this Mac)")
         await asyncio.to_thread(transcriber.warm)

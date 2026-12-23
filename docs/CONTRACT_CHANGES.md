@@ -20,3 +20,4 @@
 - The `profile "<name>"` line, parsed as `open "chrome-profile:<name>"` (`protocol.CHROME_PROFILE`): Chrome opened as one of the user's profiles.
 - `events.CanvasSignal(name, data, state, widget)`: a canvas page called `Tandem.signal(name, data)`; the conductor turns it into a turn of the running task (`Agent.signal`, `TaskRunner.signal`), with a screenshot taken when it came. `build_turn_text(signals=, faces=)` (optional). Additive.
 - `draw clear all` (protocol): `draw clear` alone now keeps name tags on faces unless the user just asked to clear; `all` takes them too. Additive.
+- `tandem/core/persian.py` (new, imports nothing from Tandem): one spelling for Persian text, simple orders as English ones for the router, and where a spoken step ends. In `core` because safety, decide and live all need it. Additive.

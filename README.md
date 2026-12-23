@@ -247,6 +247,12 @@ One person has used it with a real voice, but no timings were recorded that way,
 often misheard. Soniox does better with accents than on-device hearing; you can add your own words under
 Help in the menu.
 
+## Persian (فارسی)
+
+Tandem also understands everyday spoken Persian, mixed with English names if you like: «کروم رو باز کن، بعدش برو تو
+یوتیوب» opens Chrome while the rest is still being said, «وایسا» stops, and «آره، بفرستش» or «نه» answers before
+anything is sent. Set `TANDEM_LANGUAGES=en,fa` and choose Soniox for hearing. More: [docs/persian.md](docs/persian.md).
+
 ## Not good yet
 
 - Every step that needs planning waits for the AI, often a second or more.

@@ -11,6 +11,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..core.persian import fold
 from ..core.types import Action, ActionKind, now_ms
 from .card import category
 
@@ -19,11 +20,23 @@ SOONEST_MS = 300.0  # nobody reads a question and begins to answer it sooner
 
 _BARE = {"yes", "yeah", "yep", "yes please", "okay", "ok", "go ahead", "yes go ahead", "do it", "yes do it", "haan", "haan ji", "theek hai",
          "हाँ", "हां", "हाँ जी", "हां जी", "ठीक है"}
-_FILLER = {"okay", "ok", "theek hai", "ठीक है"}
+# Persian. Folded like everything plain() returns ("آره" is "اره"). "باشه" and "اوکی" are said to
+# everybody, so to a countdown they count for as little as "okay".
+_BARE |= {"اره", "بله", "بلی", "اره بله", "اره لطفا", "بله لطفا", "باشه", "اوکی", "اوکیه", "اره انجام بده", "بله انجام بده", "انجام بده", "انجامش بده",
+          "تایید", "تایید میکنم", "تایید می کنم"}
+_FILLER = {"okay", "ok", "theek hai", "ठीक है", "باشه", "اوکی", "اوکیه"}
 # More ways to say "now" to a countdown, for any action and for sending
-_GO = {"go", "go now", "go go", "do it now", "yes now", "haan karo", "kar do", "haan kar do"}
+_GO = {"go", "go now", "go go", "do it now", "yes now", "haan karo", "kar do", "haan kar do",
+       "همین الان", "برو", "الان انجام بده", "همین الان انجام بده"}
 _SEND_NOW = {"send now", "send it now", "send", "yes send", "okay send", "ok send", "bhejo", "bhej do", "haan bhej do",
-             "abhi bhejo", "भेजो", "भेज दो"}
+             "abhi bhejo", "भेजो", "भेज दो", "بفرست", "بفرستش", "اره بفرست", "اره بفرستش", "بله بفرست", "بله بفرستش",
+             "الان بفرست", "همین الان بفرست"}
+# The same for what the question is about: "حذفش کن" is a yes to deleting, and to nothing else.
+_PERSIAN_VERBS = {
+    "send": ("بفرست", "بفرستش", "ارسال کن", "ارسالش کن"), "submit": ("ثبت کن", "ثبتش کن"), "post": ("پست کن", "پستش کن", "منتشر کن", "منتشرش کن"),
+    "delete": ("حذف کن", "حذفش کن", "پاک کن", "پاکش کن"), "trash": ("حذفش کن", "پاکش کن"), "erase": ("پاک کن", "پاکش کن"),
+    "buy": ("بخر", "بخرش"), "pay": ("پرداخت کن", "پرداختش کن"), "transfer": ("انتقال بده", "منتقل کن"), "uninstall": ("حذفش کن", "پاکش کن"),
+    "sign": ("امضا کن", "امضاش کن"), "approve": ("تایید کن", "تاییدش کن")}
 # Agreement that may come before a "go ahead and send it": it says nothing against it. (16 Dec: "Cool.
 # yeah, go ahead, send it." and "Well, sounds good. Now you can send it." were heard as other words.)
 _AGREE = (r"(?:(?:cool|yeah|yes|yep|okay|ok|well|sounds good|looks good|good|great|perfect|alright|all right|fine|"
@@ -37,13 +50,15 @@ _VERBS = {
 _REFUSES = re.compile(
     r"(?<!\w)(?:no|nope|nah|not|dont|never|cancel|stop|wait|hold|leave it|forget it|nahi|nahin|nahee|mat|ruko|ruk|rukiye|"
     r"rehne do|rehne de|rahne do|band karo|band kar do|chhodo|chodo|chhod do|chod do|"
-    r"नहीं|नही|मत|रुको|रुकिए|रहने दो|बंद करो|छोड़ो|छोड़ दो)(?!\w)")
+    r"नहीं|नही|मत|रुको|रुकिए|रहने दो|बंद करो|छोड़ो|छोड़ दो|"
+    r"نه|نخیر|نکن|نفرست|نفرستش|نزن|نخر|نمیخوام|نمی خوام|وایسا|وایستا|واستا|صبر کن|دست نگه دار|ولش کن|بیخیال|بی خیال|کنسل|لغو|لغوش|"
+    r"بسه|اشتباه|عوضش|پاکش نکن|حذفش نکن)(?!\w)")
 _PUTS_AWAY = re.compile(r"\b(delete|remove|close|trash|discard|erase|throw away) (?:it|that|this|them)\b")
 
 
 def plain(text: str) -> str:
     """Lower case words without punctuation ("Don't!" -> "dont"), in any script."""
-    s = re.sub(r"['’`]", "", unicodedata.normalize("NFC", text).lower())
+    s = re.sub(r"['’`]", "", fold(unicodedata.normalize("NFC", text)).lower())
     return " ".join("".join(" " if unicodedata.category(c)[0] in "PS" else c for c in s).split())
 
 
@@ -71,6 +86,11 @@ class Question:
         if verbs and re.fullmatch(rf"(?:yes|yeah|yep|okay|ok|haan) (?:please )?(?:{verbs}) it", said) \
                 or "send" in self.verbs and said in ("haan bhejo", "हाँ भेजो", "हां भेजो"):
             return "full"
+        persian = "|".join(p for v in self.verbs for p in _PERSIAN_VERBS.get(v, ()))
+        if persian and re.fullmatch(rf"(?:(?:اره|بله|باشه|خوبه|اوکی|لطفا|حالا) )+(?:{persian})(?: لطفا)?", said):
+            return "full"
+        if persian and re.fullmatch(persian, said) and re.fullmatch(r"\w+ش(?: کن)?", said):  # "بفرستش": send IT
+            return "bare"
         if said in _BARE or verbs and re.fullmatch(rf"(?:{verbs}) it", said):
             return "bare"
         if verbs and re.fullmatch(rf"{_AGREE}{_GO_AHEAD}(?:{verbs}) it(?: now| please)*", said):

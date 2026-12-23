@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from ..core import persian
+
 _VERBS = (
     "open|close|go|click|press|type|write|send|search|find|make|create|start|stop|scroll|select|"
     "copy|paste|cut|save|delete|remove|switch|play|pause|reply|compose|download|upload|launch|"
@@ -26,7 +28,8 @@ _SEPARATOR = re.compile(
     # a sentence end counts only when what follows starts like a request: recognisers put full
     # stops after fragments too ("In Safari. Open the article..." is one request, not two)
     rf"|(?:[.?!]\s+(?=(?:{_VERBS}|and|then|also|next|now|please|can|could|would|what|which|why|how|where|who|when)\b))"
-    rf"|(?:,?\s+and\s+(?:also\s+|then\s+)?(?=(?:{_VERBS})\b))",
+    rf"|(?:,?\s+and\s+(?:also\s+|then\s+)?(?=(?:{_VERBS})\b))"
+    rf"|{persian.SEPARATOR}",
     re.IGNORECASE,
 )
 _STARTS_WITH_VERB = re.compile(rf"^(?:{_VERBS})\b", re.IGNORECASE)
@@ -54,7 +57,7 @@ def tidy(clause: str) -> str:
     """A clause as an instruction: no leading "and then", no "can you please", no trailing dot."""
     s = _LEADING.sub("", strip_fillers(clause).strip())
     s = _POLITE.sub("", s, count=1).strip()
-    return s.rstrip(" ,;.").strip()
+    return s.rstrip(" ,;.،؛").strip()
 
 
 _CALLED = re.compile(r"^(?:(?:hi|hey|hello|ok|okay|so|um|uh|please|just|now|arre|yaar|and|then)[\s,.!]+)*(?:tandem[\s,.!]+)?"
@@ -64,7 +67,8 @@ _CALLED = re.compile(r"^(?:(?:hi|hey|hello|ok|okay|so|um|uh|please|just|now|arre
 def is_command(clause: str) -> bool:
     """"Okay, can you please open YouTube", not "I will open YouTube" or "I was telling Amit to
     open Chrome": it begins with what is to be done, after politeness or our name at most."""
-    return bool(_STARTS_WITH_VERB.match(tidy(_CALLED.sub("", strip_fillers(clause), count=1))))
+    return bool(_STARTS_WITH_VERB.match(tidy(_CALLED.sub("", strip_fillers(clause), count=1)))) \
+        or persian.to_command(clause) is not None
 
 
 _TALKS_ABOUT_IT = re.compile(
@@ -76,7 +80,7 @@ _TALKS_ABOUT_IT = re.compile(
 def talks_about_it(text: str) -> bool:
     """"I will open YouTube", "I was telling Amit to open Chrome": about doing it, to somebody
     else. Such words may still be a request, but not one to act on before the end is heard."""
-    return bool(_TALKS_ABOUT_IT.search(text))
+    return bool(_TALKS_ABOUT_IT.search(text)) or persian.talks_about_it(text)
 
 
 def _letters(text: str) -> str:
@@ -105,7 +109,8 @@ _NEXT = re.compile(rf"(?:{_NEXT_WORDS}|please|now|for\s+me)\b", re.IGNORECASE)
 
 def _ends_at(words: list[str], end: int) -> bool:
     """A step may end after word `end` - 1: the text ends there, or a mark or a new step follows."""
-    return end >= len(words) or words[end - 1][-1:] in ",.;:!?" or bool(_NEXT.match(" ".join(words[end:end + 3])))
+    return end >= len(words) or words[end - 1][-1:] in ",.;:!?،؛؟" or bool(_NEXT.match(" ".join(words[end:end + 3]))) \
+        or persian.ends_step(" ".join(words[:end]))
 _DICTATING = re.compile(r"^(?:type|write)\b", re.IGNORECASE)
 _AFTER_DICTATION = re.compile(
     r"(?:press|hit|click|select|copy|cut|save|send|submit|delete|undo|make|close)\b", re.IGNORECASE)
@@ -264,6 +269,12 @@ class ClauseCutter:
         if self._rewritten:
             return None
         rest = self._rest(text)
+        if persian.is_persian(rest):  # the verb comes last: any word after it ends the step
+            words = rest.split()
+            for n in range(2, min(len(words), 8)):
+                clause = tidy(" ".join(words[:n]))
+                if clause and persian.ends_step(clause) and known(clause):
+                    return clause, n
         for m in _OPEN_END.finditer(rest):
             clause = tidy(rest[:m.start()])
             if len(clause.split()) > 6:

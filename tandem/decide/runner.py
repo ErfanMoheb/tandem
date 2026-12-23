@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..brain.memory import Memory
+from ..core import persian
 from ..core.events import (
     ActionFinished,
     ActionStarted,
@@ -230,8 +231,8 @@ def signal_line(ev: CanvasSignal) -> str:
 
 
 def is_stop_phrase(text: str) -> bool:
-    t = re.sub(r"[^\w\s]", "", text.lower())
-    return " ".join(t.split()) in STOP_PHRASES
+    t = " ".join(re.sub(r"[^\w\s]", "", persian.fold(text).lower()).split())
+    return t in STOP_PHRASES or t in persian.STOP
 
 
 def _same_words(a: str, b: str) -> bool:
