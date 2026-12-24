@@ -55,6 +55,8 @@ for exe in Tandem "${HELPERS[@]}"; do cp "$BUILD/$exe" "$STAGE/Contents/MacOS/$e
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$PROJECT/pyproject.toml" | head -1)"
 EXTRA=""
 if [ $RELEASE = 0 ]; then EXTRA="<key>TandemProjectDir</key><string>$PROJECT</string>"; fi
+COMMIT="$(git -C "$PROJECT" rev-parse HEAD 2>/dev/null || true)"  # update.sh asks which one is installed
+if [ $RELEASE = 0 ] && [ -n "$COMMIT" ]; then EXTRA="$EXTRA<key>TandemCommit</key><string>$COMMIT</string>"; fi
 if [ -f "$STAGE/Contents/Resources/AppIcon.icns" ]; then
   EXTRA="$EXTRA<key>CFBundleIconFile</key><string>AppIcon</string>"
 fi
@@ -135,7 +137,11 @@ if [ -d "$APP" ]; then
     echo "the signature is a new one: macOS will ask for Tandem's permissions again"
   fi
 fi
-if [ -n "${TANDEM_FROM_APP:-}" ]; then pkill -x Tandem || true; sleep 1  # (an Apple event would need a permission)
+if [ -n "${TANDEM_FROM_APP:-}" ]; then
+  # run by the app itself, whose number this is: an Apple event would need a permission, and pkill
+  # passes over the programs it was started from
+  kill "$TANDEM_FROM_APP" 2>/dev/null || true
+  for _ in $(seq 50); do kill -0 "$TANDEM_FROM_APP" 2>/dev/null || break; sleep 0.1; done
 elif pgrep -xq Tandem; then osascript -e 'tell application id "'"$BUNDLE_ID"'" to quit' >/dev/null 2>&1 || pkill -x Tandem || true; sleep 1; fi
 rm -rf "$APP"
 cp -R "$STAGE" "$APP"

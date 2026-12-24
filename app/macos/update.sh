@@ -17,20 +17,27 @@ cd "$PROJECT" || exit 1
 # All of it is read before any of it runs: the update may change this very file.
 main() {
   export GIT_TERMINAL_PROMPT=0
+  # (the app starts with a short PATH: ask the login shell where uv is when it isn't on it)
+  local uv
+  uv="$(command -v uv || /bin/zsh -lic 'whence -p uv' 2>/dev/null </dev/null | tail -1)"
+  [ -x "$uv" ] || { echo "uv was not found (https://docs.astral.sh/uv/)"; exit 1; }
   echo "looking for a newer Tandem"
   git fetch --quiet || exit 4
   local old new
   old="$(git rev-parse HEAD)" || exit 1
   new="$(git rev-parse '@{upstream}')" || exit 1
   if [ "$(git merge-base "$old" "$new" 2>/dev/null)" = "$new" ]; then  # nothing there that isn't here
-    if [ "${1:-}" != --build ]; then echo "this is the newest version"; exit 0; fi
+    # what counts is the app: an update that failed half way has moved only the checkout
+    if [ "${1:-}" != --build ] && [ "$(defaults read "$APP/Contents/Info" TandemCommit 2>/dev/null)" = "$old" ]; then
+      echo "this is the newest version"
+      exit 0
+    fi
   else
     if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "files here were changed by hand"; exit 3; fi
     git merge --ff-only --quiet "$new" || exit 3
     git log --oneline --no-decorate "$old..$new"
   fi
-  command -v uv >/dev/null || { echo "uv was not found (https://docs.astral.sh/uv/)"; exit 1; }
-  uv pip install --quiet --python .venv/bin/python -e ".[macos,live,llm,mcp]" || exit 1
+  "$uv" pip install --quiet --python .venv/bin/python -e ".[macos,live,llm,mcp]" || exit 1
   app/macos/build.sh || exit 1
   open "$APP" || exit 1
   echo "Tandem is up to date"

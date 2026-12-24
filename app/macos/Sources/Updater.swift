@@ -50,7 +50,7 @@ final class Updater: ObservableObject {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         env["PATH"] = "\(home)/.local/bin:\(home)/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["APP"] = Bundle.main.bundlePath
-        env["TANDEM_FROM_APP"] = "1"
+        env["TANDEM_FROM_APP"] = String(ProcessInfo.processInfo.processIdentifier)
         p.environment = env
         // a file, not a pipe: the script goes on after this app has been closed
         FileManager.default.createFile(atPath: Self.log.path, contents: nil)
