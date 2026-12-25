@@ -13,11 +13,17 @@ struct ControlLook: Equatable {
     static func isOn(_ state: String) -> Bool { !["off", "starting", "stopped", "setup"].contains(state) }
 
     /// `state` is the core's own word (or starting, stopped, setup); `coming`: listening was asked
-    /// for while the core is still loading.
+    /// for while the core is still loading; `switching`: the button was pressed and the core has not
+    /// answered yet (opening the microphone takes about a second).
     static func of(state: String, step: String = "", trouble: String? = nil, hearing: Bool = false,
-                   coming: Bool = false, updating: Bool = false, shortcut: String) -> ControlLook {
+                   coming: Bool = false, updating: Bool = false, switching: Bool? = nil,
+                   shortcut: String) -> ControlLook {
         let on = isOn(state) || (state == "starting" && coming)
         if updating { return ControlLook(title: "Updating…", detail: "It reopens by itself", light: .busy, isOn: on) }
+        if let switching {
+            return ControlLook(title: switching ? "Starting…" : "Pausing…", detail: "One moment",
+                               light: switching ? .busy : .off, isOn: switching)
+        }
         if let trouble { return ControlLook(title: on ? "Something is wrong" : "Off", detail: trouble, light: .stuck, isOn: on) }
         switch state {
         case "setup": return ControlLook(title: "Not set up yet", detail: "Start opens the setup")
@@ -30,6 +36,12 @@ struct ControlLook: Equatable {
         default: return ControlLook(title: hearing ? "Hearing you" : "Listening", detail: "Just talk", light: .on, isOn: on)
         }
     }
+}
+
+extension ControlLook {
+    /// Whether the core's word answers the press: on, or off again when it could not start. While
+    /// pausing, only "off" does (what it was doing may still end first).
+    static func answers(_ state: String, to switching: Bool) -> Bool { state != "hearing" && (switching || !isOn(state)) }
 }
 
 final class ControlModel: ObservableObject {
@@ -167,6 +179,7 @@ struct ControlSheet: View {
         .of(state: "working", step: "Opening YouTube in Google Chrome as the profile you use most", shortcut: "⌃⌥Space"),
         .of(state: "confirm", shortcut: "⌃⌥Space"), .of(state: "starting", coming: true, shortcut: "⌃⌥Space"),
         .of(state: "off", trouble: "Can’t hear: the microphone is blocked", shortcut: "⌃⌥Space"),
+        .of(state: "off", switching: true, shortcut: "⌃⌥Space"),
         .of(state: "off", updating: true, shortcut: "⌃⌥Space"), .of(state: "setup", shortcut: "⌃⌥Space"),
     ]
     var body: some View {

@@ -144,8 +144,9 @@ check(Core.listening(.rightOptionTwice, rest: "0")["TANDEM_DOUBLE_TAP"] == "1", 
 
 // --- the control window: its button always does what it says, in every state the core reports
 func look(_ state: String, step: String = "", trouble: String? = nil, hearing: Bool = false, coming: Bool = false,
-          updating: Bool = false) -> ControlLook {
-    ControlLook.of(state: state, step: step, trouble: trouble, hearing: hearing, coming: coming, updating: updating, shortcut: "⌃⌥T")
+          updating: Bool = false, switching: Bool? = nil) -> ControlLook {
+    ControlLook.of(state: state, step: step, trouble: trouble, hearing: hearing, coming: coming, updating: updating,
+                   switching: switching, shortcut: "⌃⌥T")
 }
 for state in ["off", "stopped", "setup", "starting"] { check(!look(state).isOn && look(state).light == .off, "\(state): Start") }
 for state in ["listening", "working", "thinking", "acting", "confirm", "paused"] {
@@ -157,6 +158,12 @@ check(look("listening", hearing: true).title != look("listening").title, "it sho
 check(look("working", step: "Opening Mail").detail == "Opening Mail" && !look("working").detail.isEmpty, "what it is doing")
 let deaf = look("off", trouble: "Can’t hear")
 check(deaf.light == .stuck && deaf.detail == "Can’t hear" && !deaf.isOn, "trouble is said")
+check(look("off", trouble: "x", switching: true).isOn && look("off", switching: true).title != look("off").title,
+      "a press shows at once, before the microphone is open")
+check(!look("listening", switching: false).isOn, "so does a pause")
+check(ControlLook.answers("listening", to: true) && ControlLook.answers("off", to: true), "started, or could not")
+check(ControlLook.answers("off", to: false) && !ControlLook.answers("working", to: false) && !ControlLook.answers("hearing", to: true),
+      "only the end of it answers a pause")
 check(look("off", trouble: "x", updating: true).title.hasPrefix("Updating"), "an update is said first")
 
 // --- updating from inside the app

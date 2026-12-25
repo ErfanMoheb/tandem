@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var trouble: String?       // why it can't go on; cleared when it can
     private var hearing = false
     private var wantsListening = false  // a toggle asked for before the core was ready
+    private var switching: Bool?       // on or off, asked of the core and not answered yet
+    private var presses = 0
 
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let toggleItem = NSMenuItem(title: "Start Listening", action: #selector(toggle), keyEquivalent: "")
@@ -329,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func render() {
         let look = ControlLook.of(state: state, step: step, trouble: trouble, hearing: hearing, coming: wantsListening,
-                                  updating: Updater.shared.phase == .working, shortcut: shortcut.label)
+                                  updating: Updater.shared.phase == .working, switching: switching, shortcut: shortcut.label)
         if panel.model.look != look { panel.model.look = look }
         panelItem.state = panel.isVisible ? .on : .off
         toggleItem.title = look.isOn ? "Pause Listening" : "Start Listening"
@@ -391,6 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch m.type {
         case "state":
             let first = state == "starting"
+            if let asked = switching, ControlLook.answers(m.state, to: asked) { switching = nil }
             if m.state == "hearing" { hearing = true } else {
                 hearing = false  // (sent again with the next word)
                 state = m.state
@@ -399,7 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if m.state == "listening" || m.state == "working" { trouble = nil }
             if first && wantsListening {  // the shortcut was pressed while it was loading
                 wantsListening = false
-                core.send("toggle")
+                press()
             }
             setup.model?.coreSays(m.state)
         case "log":
@@ -421,6 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// With the ChatGPT plan, a token good for a while goes to the core first (it can't refresh one).
     private func startCore() {
         state = "starting"
+        switching = nil
         trouble = nil
         core.providerToken = nil
         core.claudeBin = nil
@@ -514,6 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func coreStopped(_ code: Int32) {
         hearing = false
+        switching = nil
         state = "stopped"
         if code != 0 { trouble = "Stopped. Start listening to try again." }
         setup.model?.coreSays("stopped")
@@ -546,7 +551,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wantsListening.toggle()
             render()
         } else {
-            core.send("toggle")
+            press()
+        }
+    }
+
+    /// Shown at once, and a second press before the core has answered does not undo the first.
+    private func press() {
+        guard switching == nil else { return }
+        switching = !isOn
+        presses += 1
+        let this = presses
+        render()
+        core.send("toggle")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in  // no answer: let it be pressed again
+            guard let self, self.presses == this, self.switching != nil else { return }
+            self.switching = nil
+            self.render()
         }
     }
 
