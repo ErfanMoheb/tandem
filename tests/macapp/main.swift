@@ -172,6 +172,33 @@ for code: Int32 in [1, 3, 4, 15] {
     guard case .failed(let why) = Updater.phase(after: code) else { check(false, "exit \(code) is a failure"); continue }
     check(!why.isEmpty, "exit \(code) is explained")
 }
+do {  // the window that says there is a newer one
+    let due = { (newer: String?, state: String) in Updater.windowIsDue(newer: newer, state: state) }
+    check(due("0.9.0", "off") && due("0.9.0", "stopped") && !due(nil, "off"), "said in a quiet moment, when there is one")
+    for state in ["listening", "hearing", "working", "thinking", "acting", "confirm", "paused", "starting", "setup"] {
+        check(!due("0.9.0", state), "\(state): not now")
+    }
+    check(!Updater.windowIsDue(newer: "0.9.0", state: "off", switching: true), "not while the microphone is opening")
+    check(!Updater.windowIsDue(newer: "0.9.0", state: "off", coming: true), "nor when listening was asked for")
+    let updater = Updater()
+    updater.found(4, "")
+    check(updater.newer == nil, "no network: nothing is said")
+    updater.found(10, "0.9.0\n")
+    check(updater.newer == "0.9.0", "a newer one")
+    updater.later()
+    updater.found(10, "0.9.0\n")
+    check(updater.newer == nil, "Later holds")
+    updater.found(10, "0.9.1\n")
+    check(updater.newer == "0.9.1", "but not for the one after it")
+    updater.found(0, "")
+    check(updater.newer == nil, "updated in another way: gone")
+    let window = Floating.make(UpdateView(), size: UpdateView.size)
+    check(!window.canBecomeKey && !window.canBecomeMain && window.styleMask.contains(.nonactivatingPanel),
+          "its window takes neither the keyboard nor the front")
+    check(!window.collectionBehavior.contains(.fullScreenAuxiliary), "and stays away from full-screen apps")
+    check(UpdateView.words(newer: "0.9.0", mine: "0.1.0") == "Tandem 0.9.0 is ready. You have 0.1.0.", "both numbers")
+    check(!UpdateView.words(newer: "0.1.0", mine: "0.1.0").contains("0.1.0"), "the same number twice would only confuse")
+}
 
 // --- the first request
 var started = 0

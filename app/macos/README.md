@@ -15,7 +15,7 @@ child process, so macOS counts the core's microphone, accessibility and screen u
   Input Monitoring (optional), each with an Allow button. Screen Recording needs one restart of
   the app after it is granted.
 - **Menu:** the current state, Start/Pause Listening, Pace, what Tandem remembers, Settings, the
-  control window, Update, Help (with the log, `~/Library/Logs/Tandem/tandem.log`), Quit.
+  control window, Update (it is also offered by itself), Help (with the log, `~/Library/Logs/Tandem/tandem.log`), Quit.
 - **Models:** `defaults write dev.tandem.Tandem planner anthropic:claude-sonnet-5-5` (also `talker`,
   `whisper`, and `speech`: `apple`, `soniox` or `whisper`; not set: the core chooses).
 - **API keys** are kept in the login keychain (service `dev.tandem.Tandem`) and given to the core
@@ -66,6 +66,13 @@ This build runs the core from this checkout's `.venv` (`defaults write dev.tande
 "Update Tandem…" in the menu, or Update in Settings > General, runs `update.sh`: it brings this checkout
 up to date with its branch, builds, puts the new app in the old one's place and opens it. Files changed
 by hand are left alone (it stops and says so). The log is `~/Library/Logs/Tandem/update.log`.
+
+A few seconds after the start, and every four hours while it runs, `newer.sh` looks whether the branch has
+something newer than the installed app (`git fetch`; nothing else changes). If so, a small window in the
+middle of the screen says it, with Update and Later. It comes only while the microphone is off and Tandem
+does nothing, never takes the keyboard or the front, and stays away from full-screen apps. Later holds
+until Tandem is opened again. Commits that change only notes or tests are not mentioned. Raise `version`
+in `pyproject.toml` and `tandem/__init__.py` with a change people will notice: the window shows it.
 
 macOS ties the permissions to the signature. An ad-hoc signature is new with every build, so without a
 Developer ID run this once:

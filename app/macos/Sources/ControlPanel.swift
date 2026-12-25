@@ -128,22 +128,8 @@ final class ControlPanel {
     func hide() { panel?.orderOut(nil) }
 
     private func make() -> NSPanel {
-        let panel = Floating(contentRect: NSRect(origin: .zero, size: ControlView.size),
-                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "Tandem"
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.hidesOnDeactivate = false
-        panel.canHide = false  // Tandem hides itself to give the front back to the app being used
-        panel.isMovableByWindowBackground = true
-        panel.isReleasedWhenClosed = false
-        let host = FirstClick(rootView: ControlView(model: model))
-        host.sizingOptions = []
-        host.frame = NSRect(origin: .zero, size: ControlView.size)
-        panel.contentView = host
+        let panel = Floating.make(ControlView(model: model), size: ControlView.size)
+        panel.collectionBehavior.insert(.fullScreenAuxiliary)
         if !panel.setFrameUsingName(Self.place) { putInCorner(panel) }
         panel.setFrameAutosaveName(Self.place)
         return panel
@@ -153,20 +139,41 @@ final class ControlPanel {
         guard let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
         panel.setFrameOrigin(NSPoint(x: area.maxX - ControlView.size.width - 20, y: area.minY + 20))
     }
+}
 
-    private final class Floating: NSPanel {
-        override var canBecomeKey: Bool { false }
-        override var canBecomeMain: Bool { false }
-        override func sendEvent(_ event: NSEvent) {
-            // Tandem's own click, meant for what is under this window, must not press its button
-            if [.leftMouseDown, .leftMouseUp].contains(event.type),
-               event.cgEvent?.getIntegerValueField(.eventSourceUserData) == ControlPanel.ownMark { return }
-            super.sendEvent(event)
-        }
+/// A small window over the others that takes neither the keyboard nor the front.
+final class Floating: NSPanel {
+    static func make<V: View>(_ view: V, size: CGSize) -> NSPanel {
+        let panel = Floating(contentRect: NSRect(origin: .zero, size: size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "Tandem"
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces]
+        panel.hidesOnDeactivate = false
+        panel.canHide = false  // Tandem hides itself to give the front back to the app being used
+        panel.isMovableByWindowBackground = true
+        panel.isReleasedWhenClosed = false
+        let host = FirstClick(rootView: view)
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: size)
+        panel.contentView = host
+        return panel
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    override func sendEvent(_ event: NSEvent) {
+        // Tandem's own click, meant for what is under this window, must not press its button
+        if [.leftMouseDown, .leftMouseUp].contains(event.type),
+           event.cgEvent?.getIntegerValueField(.eventSourceUserData) == ControlPanel.ownMark { return }
+        super.sendEvent(event)
     }
 
     /// The app is never in front, so the first click must already count.
-    private final class FirstClick: NSHostingView<ControlView> {
+    private final class FirstClick<V: View>: NSHostingView<V> {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 }

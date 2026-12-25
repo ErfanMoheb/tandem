@@ -226,6 +226,11 @@ enum Pictures {
 
         Updater.shared.pretend(.working)
         settings("settings-general-updating", .general, owner())
+        for (name, phase) in [("update", Updater.Phase.idle), ("update-working", .working), ("update-failed", Updater.phase(after: 3))] {
+            Updater.shared.pretend(phase, newer: "9.9.0")
+            shoot(name, CGSize(width: 370, height: 230), UpdateView().padding(.top, 40)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.group))
+        }
         Updater.shared.pretend(.idle)
         shoot("control", CGSize(width: 390, height: 700), ControlSheet())
 

@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let setup = SetupWindow()
     private lazy var settings = SettingsWindow()
     private let panel = ControlPanel()
+    private let updatePanel = UpdatePanel()
     private let menu = NSMenu()
     private var lastInFront = NSWorkspace.shared.frontmostApplication  // the last app in front that isn't Tandem
     private var steppingAside = false
@@ -52,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.model.setShortcut = { [weak self] in self?.change(to: $0) ?? false }
         settings.onClosed = { [weak self] in self?.stepAsideSoon() }
         Updater.shared.onChange = { [weak self] in self?.updateChanged() }
+        Updater.shared.watch()
 
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.renewToken() }
         // a plugin's sign-in (key, OAuth or none) is in its manifest: read the list before deciding
@@ -344,6 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pace = Core.setting("speed", default: "balanced")
         for item in paceMenu.items { item.state = (item.representedObject as? String) == pace ? .on : .off }
         drawGlyph()
+        updatePanel.show(Updater.windowIsDue(newer: Updater.shared.newer, state: state, coming: wantsListening, switching: switching))
     }
 
     /// The small dot before the state in the menu: green when on, coral while Tandem acts or waits
