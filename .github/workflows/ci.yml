@@ -1,5 +1,7 @@
 name: ci
-on: [push, pull_request]
+# The Mac jobs run only when started by hand (Actions > ci > Run workflow): GitHub often has no free Mac
+# for them, cancels them after 15 minutes and mails "Run failed" for every push.
+on: [push, pull_request, workflow_dispatch]
 jobs:
   test-linux:
     runs-on: ubuntu-latest
@@ -12,6 +14,7 @@ jobs:
       - run: uv run pytest
       - run: xvfb-run -a uv run pytest -m xvfb
   test-macos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +26,7 @@ jobs:
       # don't grant; run `pytest -m macos` locally.
   build-app:
     # The way README says to install it, so that a change which breaks the app is seen here first.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
