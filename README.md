@@ -83,7 +83,16 @@ whatever it is doing.
 
 **You decide when it listens.** A small window stays on the screen with one button, **Start** or
 **Pause**. Tandem starts paused, and after a minute in which you asked for nothing it closes the
-microphone by itself (change that in Settings). Hidden the window? Click Tandem in the Dock.
+microphone by itself (change that in Settings). **Stop** ends what it is doing and leaves the
+microphone as it is. Hidden the window? Click Tandem in the Dock.
+
+**Or write.** The same window has a box: click in it or press Control-Option-W, write "go to my Gmail
+and open the newest mail", and press Return. It works with the microphone off. Paste a long text there
+and it goes with your next request, written or spoken: paste a letter, then say "answer this kindly".
+What you write and what you say are one conversation.
+
+**It finds your files.** "Open my CV" and "attach the report I finished yesterday" look the file up with
+Spotlight, on your Mac; the names it finds go to your AI.
 
 **How it works.** Tandem turns the window in front into a short text list of its buttons, fields and
 text, sends that with your words to the AI you chose, and runs each step the AI writes the moment it

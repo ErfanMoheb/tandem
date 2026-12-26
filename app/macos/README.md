@@ -4,9 +4,15 @@ A small app that owns what a terminal can't give reliably: the four macOS permis
 shortcut, and a button on the screen, in the Dock and in the menu bar. It runs the Tandem core (`tandem live --control`) as a
 child process, so macOS counts the core's microphone, accessibility and screen use as Tandem's own.
 
-- **Control window** (`ControlPanel.swift`): a small window over everything with one button, Start or
-  Pause, and what Tandem is doing. It never takes the keyboard or makes Tandem the app in front. Drag
-  it anywhere; the cross hides it, and clicking Tandem in the Dock (or opening it again) brings it back.
+- **Control window** (`ControlPanel.swift`): a small window over everything: Start or Pause (the
+  microphone), Stop (what is being done, only while something is), and what Tandem is doing. It never
+  makes Tandem the app in front. Drag it anywhere; the cross hides it, and clicking Tandem in the Dock
+  (or opening it again) brings it back.
+- **The box in it** (`WriteBox.swift`): a request in writing; Return sends, Shift-Return is a new line,
+  Escape gives the keyboard back. Control-Option-W puts the cursor there from any app. It has the
+  keyboard only while you write: it is given back before the request runs, so that what Tandem types
+  lands in the app in front. A pasted text of more than 280 characters or three lines is put aside and
+  goes with the next request, written or spoken; pasted files become their paths.
 - **Shortcut:** Control-Option-Space turns listening on and off.
 - **Turning itself off:** after a minute in which nothing was asked of it, the microphone is closed.
   Talk that is not for Tandem does not count. Settings > General: 1 minute, 5 minutes, or never. (The

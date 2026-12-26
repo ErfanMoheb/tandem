@@ -166,6 +166,57 @@ check(ControlLook.answers("off", to: false) && !ControlLook.answers("working", t
       "only the end of it answers a pause")
 check(look("off", trouble: "x", updating: true).title.hasPrefix("Updating"), "an update is said first")
 
+// --- written requests: they run with the microphone off, and Stop ends them without touching it
+let writing = ControlLook.of(state: "working", mic: false, step: "Opening Mail", shortcut: "⌃⌥T")
+check(!writing.isOn && writing.canStop && writing.detail == "Opening Mail", "the microphone is off: the button still says Start")
+check(ControlLook.of(state: "working", mic: true, shortcut: "⌃⌥T").isOn, "and Pause when it is on")
+for state in ["off", "listening", "paused", "starting"] { check(!look(state).canStop, "\(state): nothing to stop") }
+check(look("confirm").canStop, "a question can be stopped")
+check(!ControlLook.answers("working", mic: false, to: true) && ControlLook.answers("listening", mic: true, to: true)
+      && ControlLook.answers("off", mic: false, to: true) && ControlLook.answers("working", mic: false, to: false),
+      "a press is answered by the microphone, not by the work")
+do {
+    let write = WriteModel()
+    var sent: [String] = [], put: [String] = []
+    write.onSend = { sent.append($0) }
+    write.onPasted = { put.append($0) }
+    write.send()
+    check(sent.isEmpty && !write.canSend, "nothing written: nothing sent")
+    write.text = "  برو توی گوگل \n"
+    write.send()
+    check(sent == ["برو توی گوگل"] && write.text.isEmpty, "sent, and the box is empty again")
+
+    let box = BoxText.make(write)
+    let board = NSPasteboard(name: NSPasteboard.Name("dev.tandem.check"))
+    func paste(_ text: String) { board.clearContents(); board.setString(text, forType: .string); box.take(board) }
+    paste("open Notes")
+    check(box.string == "open Notes" && write.pasted == nil, "a short paste is written in")
+    let long = String(repeating: "a long letter ", count: 40)
+    paste(long)
+    check(box.string == "open Notes" && write.pasted == long && put == [long], "a long one is put aside for the request")
+    write.taken()
+    check(write.pasted == nil && put.count == 1, "gone once the AI has it")
+    paste("one\ntwo\nthree\nfour")
+    check(write.pasted != nil && write.canSend, "so is one of many lines, and it can be sent alone")
+    write.detach()
+    check(write.pasted == nil && put.last == "", "taken out again")
+    board.clearContents()
+    board.writeObjects([URL(fileURLWithPath: "/tmp/my file.pdf") as NSURL])
+    box.string = ""
+    box.take(board)
+    check(box.string == "\"/tmp/my file.pdf\" ", "a file becomes its path")
+    board.releaseGlobally()
+    check(box.baseWritingDirection == .natural && box.alignment == .natural, "Persian is written from the right")
+    check(!box.isAutomaticQuoteSubstitutionEnabled && !box.isAutomaticSpellingCorrectionEnabled, "nothing is changed on the way")
+    check(WriteBox.height(lines: 3, pasted: true) > WriteBox.height(lines: 1, pasted: false), "it grows")
+}
+check(Core.line("say", "a \"b\"\nسلام") == "say \"a \\\"b\\\"\\nسلام\"", "any text stays on one line")
+do {
+    let window = Floating.make(UpdateView(), size: UpdateView.size)
+    window.takesKeyboard = true
+    check(window.canBecomeKey && !window.canBecomeMain, "the box can have the keyboard; the front it never takes")
+}
+
 // --- updating from inside the app
 check(Updater.phase(after: 0) == .newest, "nothing newer")
 for code: Int32 in [1, 3, 4, 15] {

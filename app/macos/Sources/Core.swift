@@ -11,6 +11,7 @@ final class Core {
         let type: String
         let state: String
         let text: String
+        var mic: Bool?  // with a state: whether it listens
     }
 
     struct KeyCheck {
@@ -63,6 +64,8 @@ final class Core {
     }
 
     static let restDefault = "60"
+    static let languagesDefault = "en,fa"
+    static let languages = [("English and Persian", "en,fa"), ("English", "en"), ("Persian", "fa")]
 
     static func setting(_ key: String, default value: String) -> String {
         let v = UserDefaults.standard.string(forKey: key) ?? ""
@@ -158,6 +161,8 @@ final class Core {
         var env = p.environment ?? [:]
         env["TANDEM_SPEED"] = Core.setting("speed", default: "balanced")
         env.merge(Core.listening(shortcut, rest: Core.setting("rest", default: Core.restDefault))) { $1 }
+        // Soniox hears one language best; Apple's recogniser follows this Mac's own
+        if speech == "soniox" { env["TANDEM_LANGUAGES"] = Core.setting("languages", default: Core.languagesDefault) }
         // Off unless the user turns it on: it sends words from the screen to the speech service.
         env["TANDEM_SCREEN_HINTS"] = UserDefaults.standard.bool(forKey: "screenHints") ? "1" : "0"
         // the microphone with echo cancellation: the core starts this helper and reads its audio
@@ -209,13 +214,24 @@ final class Core {
             buffer.removeSubrange(buffer.startIndex...nl)
             guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
             onMessage?(Message(type: obj["t"] as? String ?? "", state: obj["state"] as? String ?? "",
-                               text: obj["text"] as? String ?? ""))
+                               text: obj["text"] as? String ?? "", mic: obj["mic"] as? Bool))
         }
     }
 
     func send(_ word: String) {
         guard isRunning, let data = (word + "\n").data(using: .utf8) else { return }
         try? input?.write(contentsOf: data)
+    }
+
+    /// A word with a text of any kind after it (say, pasted): JSON, so that it stays one line.
+    func send(_ word: String, _ text: String) {
+        guard let line = Core.line(word, text) else { return }
+        send(line)
+    }
+
+    static func line(_ word: String, _ text: String) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed) else { return nil }
+        return String(data: data, encoding: .utf8).map { "\(word) \($0)" }
     }
 
     /// Stop and start again with the settings and keys as they are now. `onExit` is called only

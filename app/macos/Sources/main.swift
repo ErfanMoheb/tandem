@@ -12,10 +12,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastInFront = NSWorkspace.shared.frontmostApplication  // the last app in front that isn't Tandem
     private var steppingAside = false
     private var hotKey: HotKey?
+    private var writeKey: HotKey?
     private var shortcut = Shortcut.saved(in: .standard)
     private var shortcutTaken = false
 
     private var state = "starting"     // the core's own word, or: starting, stopped, setup
+    private var mic: Bool?             // whether it listens, once the core has said
+    private var orders: [String] = []  // written before the core was ready
     private var step = ""              // what it is doing now
     private var trouble: String?       // why it can't go on; cleared when it can
     private var hearing = false
@@ -26,12 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let toggleItem = NSMenuItem(title: "Start Listening", action: #selector(toggle), keyEquivalent: "")
     private let paceMenu = NSMenu()
+    private let languageMenu = NSMenu()
+    private let languageItem = NSMenuItem(title: "I Speak", action: nil, keyEquivalent: "")
+    private let stopItem = NSMenuItem(title: "Stop This", action: #selector(stopTask), keyEquivalent: "")
     private let panelItem = NSMenuItem(title: "Show the Start Button", action: #selector(togglePanel), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         NSApp.mainMenu = mainMenu()
         shortcutTaken = !register(shortcut)
+        registerWriteKey()
         core.shortcut = shortcut
         connectPanel()
 
@@ -93,6 +100,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async { self?.menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
         }
         panel.model.onHide = { [weak self] in self?.showPanel(false) }
+        panel.model.onStop = { [weak self] in self?.stopTask() }
+        let write = panel.model.write
+        write.onSend = { [weak self] in self?.order($0) }
+        write.onPasted = { [weak self] in self?.core.send("pasted", $0) }
+        write.onLeave = { [weak self] in self?.panel.leaveKeyboard() }
         if !UserDefaults.standard.bool(forKey: "panelHidden") { panel.show() }
     }
 
@@ -151,6 +163,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         core.stop()
+    }
+
+    // MARK: written requests
+
+    /// The keyboard goes back to the app in front first: what Tandem types must land there. The core
+    /// watches for your hands, so it hears of the request once the key or the click is over.
+    private func order(_ text: String) {
+        panel.leaveKeyboard()
+        guard isReady else {
+            panel.model.write.text = text
+            return toggle()  // says and shows what is missing
+        }
+        if !core.isRunning || (state == "off" && chatGPTTokenIsShort) {
+            orders.append(text)
+            startCore()
+        } else if state == "starting" {
+            orders.append(text)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.core.send("say", text) }
+        }
+    }
+
+    /// The core is ready: what was written and pasted meanwhile, or before a restart.
+    private func catchUp() {
+        if let pasted = panel.model.write.pasted { core.send("pasted", pasted) }
+        for text in orders { core.send("say", text) }
+        orders = []
+    }
+
+    @objc private func stopTask() { core.send("stop") }
+
+    @objc private func startWriting() {
+        if panel.isWriting { panel.leaveKeyboard() } else { showPanel(true); panel.write() }
     }
 
     // MARK: what is needed before it can work
@@ -214,7 +259,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return hotKey != nil
     }
 
+    /// Without it when the keys are taken: a click in the box does the same.
+    private func registerWriteKey() {
+        writeKey = nil
+        if shortcut != .write {
+            writeKey = HotKey(keyCode: Shortcut.write.keyCode, modifiers: Shortcut.write.modifiers) { [weak self] in self?.startWriting() }
+        }
+        panel.model.writeShortcut = writeKey == nil ? "" : Shortcut.write.label
+    }
+
     private func change(to new: Shortcut) -> Bool {
+        writeKey = nil  // (it may be the one that is asked for)
+        defer { registerWriteKey() }
         guard register(new) else {
             shortcutTaken = !register(shortcut)
             return false
@@ -244,6 +300,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(statusLine)
         toggleItem.target = self
         menu.addItem(toggleItem)
+        stopItem.target = self
+        menu.addItem(stopItem)
+        let write = add("Write to Tandem…", #selector(startWriting), Shortcut.write.menuKey, to: menu)
+        write.keyEquivalentModifierMask = Shortcut.write.menuFlags
         menu.addItem(.separator())
         let pace = NSMenuItem(title: "Pace", action: nil, keyEquivalent: "")
         for (title, value) in [("Fast", "fast"), ("Balanced", "balanced"), ("Deliberate", "deliberate")] {
@@ -252,6 +312,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         pace.submenu = paceMenu
         menu.addItem(pace)
+        for (title, value) in Core.languages {
+            let item = add(title, #selector(setLanguages(_:)), to: languageMenu)
+            item.representedObject = value
+        }
+        languageItem.submenu = languageMenu
+        menu.addItem(languageItem)
         add("What Tandem Remembers…", #selector(openMemory), to: menu)
         add("Settings…", #selector(openSettings), ",", to: menu)
         panelItem.target = self
@@ -299,7 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: what it shows
 
-    private var isOn: Bool { ControlLook.isOn(state) }
+    private var isOn: Bool { ControlLook.isOn(state) && mic != false }
 
     /// The picture in the menu bar. Solid means busy: front is you, back is Tandem.
     private var glyph: String {
@@ -332,11 +398,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var waitingToDraw = false
 
     private func render() {
-        let look = ControlLook.of(state: state, step: step, trouble: trouble, hearing: hearing, coming: wantsListening,
+        let look = ControlLook.of(state: state, mic: mic, step: step, trouble: trouble, hearing: hearing, coming: wantsListening,
                                   updating: Updater.shared.phase == .working, switching: switching, shortcut: shortcut.label)
         if panel.model.look != look { panel.model.look = look }
         panelItem.state = panel.isVisible ? .on : .off
         toggleItem.title = look.isOn ? "Pause Listening" : "Start Listening"
+        stopItem.isHidden = !look.canStop
         toggleItem.keyEquivalent = shortcut.menuKey
         toggleItem.keyEquivalentModifierMask = shortcut.menuFlags
         statusLine.title = status
@@ -345,6 +412,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.setAccessibilityLabel("Tandem: \(status)")
         let pace = Core.setting("speed", default: "balanced")
         for item in paceMenu.items { item.state = (item.representedObject as? String) == pace ? .on : .off }
+        languageItem.isHidden = settings.model.speech != "soniox"
+        for item in languageMenu.items { item.state = (item.representedObject as? String) == settings.model.languages ? .on : .off }
         drawGlyph()
         updatePanel.show(Updater.windowIsDue(newer: Updater.shared.newer, state: state, coming: wantsListening, switching: switching))
     }
@@ -396,7 +465,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch m.type {
         case "state":
             let first = state == "starting"
-            if let asked = switching, ControlLook.answers(m.state, to: asked) { switching = nil }
+            mic = m.mic ?? mic
+            if let asked = switching, ControlLook.answers(m.state, mic: m.mic, to: asked) { switching = nil }
             if m.state == "hearing" { hearing = true } else {
                 hearing = false  // (sent again with the next word)
                 state = m.state
@@ -407,7 +477,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 wantsListening = false
                 press()
             }
+            if first { catchUp() }
             setup.model?.coreSays(m.state)
+        case "pasted":
+            panel.model.write.taken()
         case "log":
             if m.text.hasPrefix("NOT listening") || m.text.hasPrefix("microphone problem") {
                 trouble = Permission.microphone.isGranted ? "Can’t hear: no sound from the microphone" : "Can’t hear: the microphone is blocked"
@@ -427,6 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// With the ChatGPT plan, a token good for a while goes to the core first (it can't refresh one).
     private func startCore() {
         state = "starting"
+        mic = nil
         switching = nil
         trouble = nil
         core.providerToken = nil
@@ -522,6 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func coreStopped(_ code: Int32) {
         hearing = false
         switching = nil
+        mic = nil
         state = "stopped"
         if code != 0 { trouble = "Stopped. Start listening to try again." }
         setup.model?.coreSays("stopped")
@@ -565,7 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         presses += 1
         let this = presses
         render()
-        core.send("toggle")
+        core.send(isOn ? "off" : "on")
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in  // no answer: let it be pressed again
             guard let self, self.presses == this, self.switching != nil else { return }
             self.switching = nil
@@ -574,6 +649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func setPace(_ sender: NSMenuItem) { settings.model.pace = sender.representedObject as? String ?? "balanced" }
+    @objc private func setLanguages(_ sender: NSMenuItem) { settings.model.languages = sender.representedObject as? String ?? Core.languagesDefault }
     @objc private func openMemory() { settings.show(.memory) }
     @objc private func openSettings() { settings.show() }
     @objc private func setUpAgain() { setup.show(at: .hello) }
