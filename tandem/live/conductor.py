@@ -538,17 +538,21 @@ class Conductor:
             self.safety.pause(text)  # any speech stops the count until a go word
 
     async def hear(self, text: str, words: Words | None = None, *, began_ms: float | None = None,
-                   whole: bool = True, utterance: int | None = None) -> str:
+                   whole: bool = True, utterance: int | None = None, typed: bool = False) -> str:
         """Act on one finished utterance. Returns the decision (for logs and tests).
         `words`: where it stands in what was said, so that the overlay can mark it. `began_ms`:
         when they began to say it (default: just now). `whole`: it is all they said; only then
-        can it be a yes ("go ahead and stop it" is not one). `utterance`: which one it is."""
+        can it be a yes ("go ahead and stop it" is not one). `utterance`: which one it is.
+        `typed`: written in the app's box, so it is meant for us, however short."""
         text = text.strip()
         decision, arg = await self._answer(text, began_ms, whole, words[0] if words else utterance) \
-            or await self._decide(text)
+            or await self._decide(text, typed)
         self._picked_up(words, decision, arg)
         self.decisions.append((text, decision, arg))
-        log.info("heard %r -> %s %s", text, decision, arg)
+        if typed:  # (what is typed may be a password: never in the log)
+            log.info("typed (%d characters) -> %s", len(text), decision)
+        else:
+            log.info("heard %r -> %s %s", text, decision, arg)
         return decision
 
     async def hear_more(self, clause: str, earlier: list[str], words: Words | None = None) -> str:
@@ -630,6 +634,10 @@ class Conductor:
         """True when the rule router can do this without a model (it must get the bare words)."""
         return bool(self._route(clause))
 
+    def by_rule(self, step: str) -> bool:
+        """The rules can do this step without a model."""
+        return self._surely_routable(step)
+
     def _surely_routable(self, clause: str) -> bool:
         """Not "open the report", which the rules would take for an app called Report."""
         actions = self._route(clause)
@@ -695,7 +703,7 @@ class Conductor:
         self._confirming = False
         return "approve", ""
 
-    async def _decide(self, text: str) -> tuple[str, str]:
+    async def _decide(self, text: str, typed: bool = False) -> tuple[str, str]:
         words = normalise(text)
         if await self._close_draft(text):
             return "told", text
@@ -711,7 +719,7 @@ class Conductor:
             return "ignore", "agreement"
         if not self._confirming and await self._dismissed(text):
             return "dismiss", "overlay cleared"
-        if not self._asked:  # a reply to the agent's own question can be one word: let it through
+        if not self._asked and not typed:  # a reply to the agent's own question can be one word: let it through
             if is_noise(text) or is_remark(text):
                 return "ignore", "noise"
             talking = getattr(self.agent, "conversation", False) and now_ms() - self._last_end_ms < 45_000
@@ -731,7 +739,7 @@ class Conductor:
             return "continue", ""
         if not self._busy():
             self._recent_steps.clear()
-            if self._asked and (chosen := closest_choice(text, self._choices)):
+            if self._asked and not typed and (chosen := closest_choice(text, self._choices)):
                 text = f'{chosen} (heard as "{text}")'  # "Oscar", to "Oskar or Ana?"
             await self.agent.steer(text)  # starts a task, or answers the agent's own question
             return "start", text

@@ -93,6 +93,7 @@ from ..safety.answer import not_done
 from ..safety.card import category, yes_is_for
 from . import intent
 from .follow import FaceFollower, head
+from .pasted import Pasted
 from .prompt import (
     SCREENSHOT_REQUEST,
     ScreenshotPolicy,
@@ -109,7 +110,8 @@ STOP_PHRASES = {
     "stop", "cancel", "never mind", "nevermind", "abort", "halt", "stop it", "cancel that",
     "cancel it", "forget it", "stop that", "stop stop", "wait stop", "no stop", "quit",
 }
-_META = {ActionKind.SAY, ActionKind.ASK, ActionKind.DONE, ActionKind.WAIT, ActionKind.FIND, ActionKind.SHOW,
+_META = {ActionKind.SAY, ActionKind.ASK, ActionKind.DONE, ActionKind.WAIT, ActionKind.FIND, ActionKind.FILES,
+         ActionKind.SHOW,
          ActionKind.DRAW, ActionKind.FACES, ActionKind.CANVAS, ActionKind.IGNORE, ActionKind.REMEMBER,
          ActionKind.FORGET, ActionKind.SCREENSHOT}
 _RISK_ORDER = {Risk.SAFE: 0, Risk.NORMAL: 1, Risk.CONFIRM: 2, Risk.BLOCKED: 3}
@@ -118,7 +120,7 @@ _BULLET = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 _TAG = re.compile(r"</?[A-Za-z_][\w:.-]*(?:\s[^<>]*)?>")
 _VERBS = {
     "click", "double_click", "doubleclick", "right_click", "rightclick", "move", "hover", "drag",
-    "scroll", "type", "key", "open", "wait", "find", "show", "say", "ask", "done", "draw", "faces", "canvas", "window",
+    "scroll", "type", "key", "open", "wait", "find", "files", "show", "say", "ask", "done", "draw", "faces", "canvas", "window",
     "ignore", "remember", "forget", "screenshot", "profile",
 }
 CAMERA_APPS = {"Photo Booth", "FaceTime", "QuickTime Player", "zoom.us"}
@@ -393,6 +395,7 @@ class TaskRunner:
         canvas_wait_s: float = 1.5,
         memory: Memory | None = None,
         idle_s: float = 600.0,
+        pasted: Pasted | None = None,
     ) -> None:
         self.platform = platform
         self.planner = planner
@@ -406,6 +409,7 @@ class TaskRunner:
         self.settler = settler or Settler(max_elements=max_elements)
         self.screenshot_policy = screenshot_policy or ScreenshotPolicy()
         self.conversation = conversation
+        self.pasted = pasted or Pasted()  # what the user put into the box for their request
         self.memory = memory
         self._told_memory = ""  # what the planner was last shown of it, so it is not repeated
         # Drawings outlive the task that made them (a name tag stays until it is cleared), and
@@ -819,6 +823,7 @@ class TaskRunner:
             text = build_turn_text(
                 speaking=self._shown,
                 observation=obs, task=task_line, user_notes=notes, results=self._feedback,
+                pasted="" if gated else self.pasted.take(),
                 asked=self._asked if len(self._asked) + gated > 1 else None,
                 overlay=self.follower.items.describe(), known=self._known(_turn),
                 screenshot_attached=bool(images), live_notes=self._take_live_notes(),
@@ -1066,6 +1071,8 @@ class TaskRunner:
                     continue
                 if action is None:
                     continue
+                if action.kind == ActionKind.TYPE:
+                    action.text = self.pasted.fill(action.text)
                 self._spans.end("transport")
                 self._spans.end("inference")
                 action.id = self._take_id()
@@ -1214,6 +1221,8 @@ class TaskRunner:
                 return False
             if action is None:
                 continue
+            if action.kind == ActionKind.TYPE:
+                action.text = self.pasted.fill(action.text)
             action.id = self._take_id()
             ex = await self._execute(action)
             if ex.note:
@@ -1433,6 +1442,17 @@ class TaskRunner:
                 note = (f"find {json.dumps(action.text)}: nothing in this window contains that. "
                         "Try a shorter or different word.")
             return _Exec(True, note, replan=True)  # the planner needs the answer before going on
+        if k == ActionKind.FILES:
+            try:
+                found = await self.platform.find_files(action.text, action.shape)
+            except Exception as e:  # noqa: BLE001
+                found = []
+                log.warning("find_files failed: %s", e)
+            self._publish(ActionFinished(action, ActionResult(True, action.id, started_ms=t0, finished_ms=now_ms())))
+            asked = format_action(action)
+            note = f"{asked}, newest first:\n" + "\n".join(f"  - {line}" for line in found) if found else (
+                f"{asked}: no such file was found. Try fewer or other words, or ask what it is called.")
+            return _Exec(True, note, replan=True)
         if k == ActionKind.WAIT:
             await self._wait_for_change(max(0.0, min(float(action.amount), self.wait_cap_ms)))
         result = ActionResult(True, action.id, started_ms=t0, finished_ms=now_ms())

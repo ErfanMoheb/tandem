@@ -22,7 +22,29 @@ def test_config_shape():
     assert c["language_hints"] == ["en", "hi"] and c["enable_endpoint_detection"] is True
     assert c["context"]["terms"] == ["Gmail", "Slack"]
     assert "api_key" not in c  # the key travels in the Authorization header
-    assert "context" not in build_config(sample_rate=16000, language_hints=[], terms=[])
+    assert "terms" not in build_config(sample_rate=16000, language_hints=[], terms=[])["context"]
+
+
+def test_one_language_is_written_strictly_and_two_are_not():
+    def config(*langs):
+        return build_config(sample_rate=16000, language_hints=langs, terms=[])
+
+    assert config("en")["language_hints_strict"] is True and config("fa")["language_hints_strict"] is True
+    assert "language_hints_strict" not in config("en", "fa")
+    assert "یوتیوب" in config("en", "fa")["context"]["text"] and "Chrome" in config("en", "fa")["context"]["text"]
+    assert "یوتیوب" not in config("en")["context"]["text"]
+
+
+def test_the_context_never_leans_towards_agreeing_or_sending():
+    text = build_config(sample_rate=16000, language_hints=["en", "fa"], terms=[])["context"]["text"]
+    for word in ("send", "yes", "delete", "pay", "بفرست", "آره", "پاک", "پرداخت"):
+        assert word not in text.lower()
+
+
+def test_a_long_word_list_stays_under_what_the_service_accepts():
+    terms = [f"a rather long product name number {i}" for i in range(500)]
+    kept = build_config(sample_rate=16000, language_hints=["en", "fa"], terms=terms)["context"]["terms"]
+    assert 50 < len(kept) < 300 and kept == terms[:len(kept)] and sum(map(len, kept)) < 5000
 
 
 def test_utterance_final_tokens_append_and_the_tail_is_replaced():

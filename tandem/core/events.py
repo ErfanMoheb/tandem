@@ -82,6 +82,11 @@ class OverlayReport(Event):
 
 
 @dataclass
+class PastedTaken(Event):
+    """What the user pasted into the app's box has gone to the planner with their request."""
+
+
+@dataclass
 class CanvasSignal(Event):
     """A canvas page called `Tandem.signal(name, data)`: something happened there that Tandem
     should look at now (a countdown ended, a value crossed a line). `data` and `state` are JSON

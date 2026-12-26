@@ -65,6 +65,12 @@ class Platform(ABC):
         deeper read; the default searches a larger ordinary read."""
         return search_snapshot(await self.read_tree(2000), query, limit=limit)
 
+    async def find_files(self, query: str, folder: str = "", limit: int = 10) -> list[str]:
+        """The user's own files whose name (or text) has these words, newest first, one line each:
+        the path in quotes, then when it changed. `folder`: only in there. Backends without a
+        file index find none."""
+        return []
+
     async def find_faces(self) -> list[Rect]:
         """Where the faces on screen are (a camera view, a video, a photo), in screen points,
         left to right. Detection only: it cannot tell who anyone is. Backends without on-device

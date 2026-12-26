@@ -75,6 +75,8 @@ def describe(action: Action, label: str = "") -> str:
         return f"Scrolling {action.direction or 'down'}"
     if k == ActionKind.WAIT:
         return "Waiting for the page"
+    if k == ActionKind.FILES:
+        return f"Looking for the file “{clip(action.text, 40)}”" if action.text else "Looking at your files"
     if k == ActionKind.FIND:
         return f"Looking for “{clip(action.text, 40)}”"
     if k == ActionKind.SHOW:

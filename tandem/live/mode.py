@@ -108,13 +108,44 @@ class LiveMode:
             else:
                 self.bus.publish(LiveState("off"))
             while True:
-                await hot.get()
-                await (self.turn_off() if self.on else self.turn_on())
+                want = (await hot.get()).name  # "toggle", or what it should be: "on", "off"
+                # (with the microphone off a typed request may be running: a toggle stops that)
+                busy = self.on or bool(self.agent.running_instruction())
+                await (self.turn_on() if want == "on" or want != "off" and not busy else self.turn_off())
         finally:
             await self.turn_off(announce=False)
             for t in self._tasks:
                 t.cancel()
             await asyncio.gather(*self._tasks, return_exceptions=True)
+
+    async def typed(self, text: str) -> str:
+        """A request written in the app's box, with the microphone on or off. It belongs to the same
+        conversation as what is said. Returns the decision (for logs and tests)."""
+        said = text.strip()
+        if not said:
+            if not self.agent.pasted.waiting:
+                return ""
+            said = "I have pasted something for you."
+        self.conductor.speaking(True)  # the hand that goes from the keys to the mouse is not taking over
+        try:
+            cutter = ClauseCutter()
+            steps = cutter.finish(said) if "\n" not in said and is_command(said) else []
+            if len(steps) > 1 and not self.conductor.is_answer(said) and all(map(self.conductor.by_rule, steps)):
+                decision = await self.conductor.hear(steps[0], whole=False, typed=True)
+                for i, step in enumerate(steps[1:], 1):
+                    await self.conductor.hear_more(step, steps[:i])
+            else:
+                decision = await self.conductor.hear(said, typed=True)
+        finally:
+            self.conductor.speaking(False)
+        self.on_line(f"typed ({len(said)} characters) -> {decision}")
+        return decision
+
+    async def stop_task(self) -> None:
+        """Stop what is being done and what waits behind it. The microphone stays as it is."""
+        self.conductor.speaking(False)
+        await self.conductor.hear("stop", typed=True)
+        self.on_line("stopped from the window")
 
     async def turn_on(self) -> None:
         async with self._switching:

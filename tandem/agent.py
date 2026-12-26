@@ -23,6 +23,7 @@ from .core.events import (
     Drawing,
     EventBus,
     NeedsConfirmation,
+    PastedTaken,
     SpeechFinal,
     StopRequested,
     TaskStatus,
@@ -39,6 +40,7 @@ from .core.interfaces import (
 )
 from .core.platform import Platform
 from .core.types import ActionKind, Risk, now_ms
+from .decide.pasted import Pasted
 
 log = logging.getLogger("tandem.agent")
 
@@ -97,6 +99,7 @@ class Agent(AgentControl):
         self._session: object | None = None
         self._follower: object | None = None
         self.memory: object | None = None  # tandem.brain.Memory, in live mode
+        self.pasted = Pasted(on_taken=lambda: self.bus.publish(PastedTaken()))
         self._tidy: asyncio.TimerHandle | None = None
         self.overlay_idle_s = 60.0  # what a finished request left on the overlay goes after this
         self._session_used_ms = 0.0
@@ -429,6 +432,7 @@ class Agent(AgentControl):
             lead_ms=speed_lead_ms(),
             follower=self.follower,
             memory=self.memory,
+            pasted=self.pasted,
         )
 
     async def _run(self, task: _Task, *, resume_with: object | None = None, draft: bool = False) -> None:

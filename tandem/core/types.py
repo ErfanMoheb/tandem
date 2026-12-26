@@ -129,6 +129,7 @@ class ActionKind(str, Enum):
     POINT = "point"  # ask the pointer model (Dexter-1) to find and act on a described target
     WAIT = "wait"
     SHOW = "show"  # point something out to the user, who does the step themselves (teaching)
+    FILES = "files"  # find the user's own files by name or content and get the paths back
     FIND = "find"  # search all the text in the window and get the matches back (no screen change)
     DRAW = "draw"  # draw on the overlay: circle, box, arrow, underline, label, line; or clear
     FACES = "faces"  # find the faces visible on screen (camera, video, photo): targets #face1...

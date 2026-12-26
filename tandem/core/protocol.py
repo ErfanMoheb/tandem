@@ -206,6 +206,18 @@ def parse_line(line: str) -> Action | None:
             raise ParseError(f'use: profile "<Chrome profile name>": {raw}')
         return Action(ActionKind.OPEN, text=CHROME_PROFILE + name.strip(), raw=raw)
 
+    if verb == "files":
+        # files "budget 2026"   |   files "invoice pdf" in "~/Downloads"   |   files in "~/Downloads"
+        rest = list(args)
+        folder = ""
+        if len(rest) >= 2 and rest[-2].lower() == "in":
+            folder = _unquote(rest[-1]) or rest[-1]
+            rest = rest[:-2]
+        words = " ".join(_unquote(a) or a for a in rest if a not in ('""', "''")).strip()
+        if not words and not folder:
+            raise ParseError(f'use: files "<words in its name>" [in "<folder>"]: {raw}')
+        return Action(ActionKind.FILES, text=words, shape=folder, raw=raw)
+
     if verb == "find":
         text = " ".join(args)
         q = _unquote(text) if len(args) == 1 else None
@@ -388,6 +400,9 @@ def format_action(a: Action) -> str:
         return f"show {format_target(a.target)} {json.dumps(a.text)}" if a.target else f"show {json.dumps(a.text)}"
     if k == ActionKind.FIND:
         return f"find {json.dumps(a.text)}"
+    if k == ActionKind.FILES:
+        return "files" + (f" {json.dumps(a.text, ensure_ascii=False)}" if a.text else "") \
+            + (f" in {json.dumps(a.shape, ensure_ascii=False)}" if a.shape else "")
     if k in (ActionKind.FACES, ActionKind.IGNORE):
         return k.value
     if k in (ActionKind.REMEMBER, ActionKind.FORGET):
