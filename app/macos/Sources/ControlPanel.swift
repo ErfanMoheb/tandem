@@ -185,7 +185,7 @@ final class ControlPanel {
         panel.orderFrontRegardless()
     }
 
-    private static func text(in view: NSView?) -> BoxText? {
+    fileprivate static func text(in view: NSView?) -> BoxText? {
         guard let view else { return nil }
         if let text = view as? BoxText { return text }
         return view.subviews.lazy.compactMap { text(in: $0) }.first
@@ -252,6 +252,11 @@ final class Floating: NSPanel {
 
     override var canBecomeKey: Bool { takesKeyboard }
     override var canBecomeMain: Bool { false }
+    /// The box is the only thing here to type in.
+    override func becomeKey() {
+        super.becomeKey()
+        if takesKeyboard, !(firstResponder is NSTextView), let text = ControlPanel.text(in: contentView) { makeFirstResponder(text) }
+    }
     override func sendEvent(_ event: NSEvent) {
         // Tandem's own click, meant for what is under this window, must not press its button
         if [.leftMouseDown, .leftMouseUp].contains(event.type),

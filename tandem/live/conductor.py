@@ -106,6 +106,18 @@ def is_remark(text: str) -> bool:
     return 0 < len(words) <= 7 and all(w in _ACK_WORDS for w in words) and any(w in _ACK_CORE for w in words)
 
 
+_FASTER = re.compile(r"^(?:(?:a )?(?:bit|little|lot|much) )?(?:(?:go|scroll|move) )?(?:(?:a )?(?:bit|little|lot|much) )?(?:faster|quicker|speed (?:it )?up)$"
+                     r"|^(?:یکم |یه کم |یه ذره |کمی )?(?:تند ?تر|سریع ?تر)(?: برو| کن| اسکرول کن)?$")
+_SLOWER = re.compile(r"^(?:(?:a )?(?:bit|little|lot|much) )?(?:(?:go|scroll|move) )?(?:(?:a )?(?:bit|little|lot|much) )?(?:slower|slow (?:it )?down|too fast)$"
+                     r"|^(?:یکم |یه کم |یه ذره |کمی )?(?:اروم ?تر|یواش ?تر|اهسته ?تر|کند ?تر)(?: برو| کن| اسکرول کن)?$")
+
+
+def scroll_pace(text: str) -> float | None:
+    """How many times faster "faster" or "slower" means, or None when this is neither."""
+    words = persian.fold(text).replace("\u200c", " ").strip(" .!،") if persian.is_persian(text) else normalise(text)
+    return 1.8 if _FASTER.match(words) else 1 / 1.8 if _SLOWER.match(words) else None
+
+
 _CORRECTION = re.compile(
     r"^(?:no|nope|not|wait|hold on|hang on|actually|sorry|instead|wrong|dont|do not|cancel|undo|never mind|"
     r"thats wrong|thats not|i said|i meant|i mean)\b|\b(?:instead|wrong|not that|not this|i said|i meant)\b"
@@ -483,7 +495,7 @@ class Conductor:
         not shown: each time costs a call, so there must be something in it to act on."""
         if not getattr(self.agent, "conversation", False) or not hasattr(self.agent, "draft") \
                 or getattr(self.agent, "planner", None) is None \
-                or self._confirming or self._asked or self.queue or talks_about_it(text):
+                or self._confirming or self._asked or self.queue or self._scrolls() or talks_about_it(text):
             return False
         correction = is_correction(text) or bool(_TURNS_BACK.search(text))
         if self.drafting:
@@ -566,6 +578,8 @@ class Conductor:
             decision, arg = "told", clause
         elif await self._dismissed(clause):
             decision, arg = "dismiss", "overlay cleared"
+        elif await self._while_scrolling(clause):
+            decision, arg = "pace", clause
         elif is_noise(clause):
             decision, arg = "ignore", "noise"
         elif is_stop_phrase(clause) or self.is_move(clause):
@@ -613,7 +627,7 @@ class Conductor:
             # ("open the settings" goes on as "...of the mail app" more often than not)
             return all(a.kind == ActionKind.OPEN for a in actions) and self.opens_something(clause) \
                 and not re.search(r"\bthe\s+\w+$", clause, re.IGNORECASE)
-        return all(a.kind == ActionKind.SCROLL or a.kind == ActionKind.KEY and a.text in _HARMLESS_KEYS
+        return all(a.kind == ActionKind.SCROLL and not a.shape or a.kind == ActionKind.KEY and a.text in _HARMLESS_KEYS
                    for a in actions)
 
     def quick(self, clause: str) -> bool:
@@ -703,8 +717,28 @@ class Conductor:
         self._confirming = False
         return "approve", ""
 
+    def _scrolls(self) -> bool:
+        going = getattr(self.agent, "scrolling", None)
+        return callable(going) and bool(going())
+
+    async def _while_scrolling(self, text: str, typed: bool = False) -> bool:
+        """"Keep scrolling" goes on until the next request. "Faster" and "slower" change its
+        pace (True: that was all); anything else that is meant for us ends it and is done."""
+        if not self._scrolls():
+            return False
+        if (times := scroll_pace(text)) is not None:
+            self.agent.scroll_faster(times)
+            return True
+        meant = typed or not (is_noise(text) or is_remark(text)) and (
+            len(normalise(text).split()) > 1 or self._routable(text) or self.is_move(text))
+        if meant and not is_stop_phrase(text):
+            await self.agent.stop()
+        return False
+
     async def _decide(self, text: str, typed: bool = False) -> tuple[str, str]:
         words = normalise(text)
+        if await self._while_scrolling(text, typed):
+            return "pace", text
         if await self._close_draft(text):
             return "told", text
         if self.is_move(text):

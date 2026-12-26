@@ -99,6 +99,7 @@ class Agent(AgentControl):
         self._session: object | None = None
         self._follower: object | None = None
         self.memory: object | None = None  # tandem.brain.Memory, in live mode
+        self.instructions = ""  # how the user wants things done, in their words (Settings)
         self.pasted = Pasted(on_taken=lambda: self.bus.publish(PastedTaken()))
         self._tidy: asyncio.TimerHandle | None = None
         self.overlay_idle_s = 60.0  # what a finished request left on the overlay goes after this
@@ -293,6 +294,15 @@ class Agent(AgentControl):
         t = self._running()
         return t is not None and bool(getattr(t.runner, "resting", False))
 
+    def scrolling(self) -> bool:
+        """The running task scrolls until the user says something."""
+        t = self._running()
+        return t is not None and bool(getattr(t.runner, "scrolling", False))
+
+    def scroll_faster(self, times: float) -> None:
+        if (t := self._running()) is not None and hasattr(t.runner, "scroll_faster"):
+            t.runner.scroll_faster(times)  # type: ignore[attr-defined]
+
     async def signal(self, ev: object) -> bool:
         """A canvas page signalled (CanvasSignal): a turn for the running task, which takes a
         screenshot now. False when nothing is running to hear it."""
@@ -433,6 +443,7 @@ class Agent(AgentControl):
             follower=self.follower,
             memory=self.memory,
             pasted=self.pasted,
+            instructions=self.instructions,
         )
 
     async def _run(self, task: _Task, *, resume_with: object | None = None, draft: bool = False) -> None:
@@ -661,10 +672,12 @@ def build_agent(
 
     if overlay is None:
         overlay = os.environ.get("TANDEM_OVERLAY", "").lower() in ("1", "true", "yes", "on")
-    return Agent(
+    agent = Agent(
         plat, plan, router=router, safety=safety, pointer=pointer, latency=latency, speech=speech,
         bus=bus, overlay=bool(overlay) and plat.name == "macos",
     )
+    agent.instructions = os.environ.get("TANDEM_INSTRUCTIONS", "")
+    return agent
 
 
 _make_platform = build_platform  # backwards-compatible alias

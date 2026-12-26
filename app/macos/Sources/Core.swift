@@ -161,6 +161,7 @@ final class Core {
         var env = p.environment ?? [:]
         env["TANDEM_SPEED"] = Core.setting("speed", default: "balanced")
         env.merge(Core.listening(shortcut, rest: Core.setting("rest", default: Core.restDefault))) { $1 }
+        env["TANDEM_INSTRUCTIONS"] = Core.setting("instructions", default: "")
         // Soniox hears one language best; Apple's recogniser follows this Mac's own
         if speech == "soniox" { env["TANDEM_LANGUAGES"] = Core.setting("languages", default: Core.languagesDefault) }
         // Off unless the user turns it on: it sends words from the screen to the speech service.

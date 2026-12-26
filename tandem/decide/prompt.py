@@ -136,9 +136,10 @@ its own window write window <place> "https://...", which opens it there. Places:
 right top bottom top-left top-right bottom-left bottom-right center minimize; they and close \
 also take #w3 or an app name. Four pages in four corners is four such lines in one turn; use \
 windows that are already open and empty first. Never drag windows.
-- THEIR FILES. For one that is not on the screen ("my CV", "what I just downloaded") write files \
-"<words of its name>" as the last line: next turn you get the paths, newest first (files in \
-"~/Downloads": the newest there). Take the one that fits; ask only if two fit equally. open "<path>" opens it.
+- scroll down nonstop: goes on until they speak.
+- THEIR FILES. For one not on the screen ("my CV", "what I just downloaded") write files \
+"<words of its name>" as the last line: its paths come next turn, newest first (files in \
+"~/Downloads": the newest). Take the one that fits; ask only if two do. open "<path>" opens it.
 - FILES. Only when the user asks for one, screenshot "desktop" saves the whole screen as a PNG \
 (on the Desktop, named by the time; or give a path) and tells you its path next turn. To send it, attach that file in the app: its \
 attach button, then in the file dialog key {mod}+shift+g and type the path. Sending is asked \

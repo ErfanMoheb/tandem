@@ -60,14 +60,12 @@ final class BoxText: NSTextView {
         view.drawsBackground = false
         view.font = .systemFont(ofSize: 13)
         view.textColor = .labelColor
-        view.alignment = .natural
-        view.baseWritingDirection = .natural
         view.textContainerInset = NSSize(width: 0, height: 2)
         view.textContainer?.lineFragmentPadding = 0
         view.textContainer?.widthTracksTextView = true
         view.isVerticallyResizable = true
         view.isHorizontallyResizable = false
-        view.autoresizingMask = [.width]
+        view.minSize = .zero
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         // what is typed goes to an AI and into other apps as it is: nothing is "corrected"
         view.isAutomaticQuoteSubstitutionEnabled = false
@@ -77,6 +75,34 @@ final class BoxText: NSTextView {
         view.setAccessibilityLabel("Write to Tandem")
         return view
     }
+
+    /// Mostly Persian (or Arabic, Hebrew): "YouTube رو باز کن" too, though it begins with a Latin word.
+    static func readsFromRight(_ text: String) -> Bool {
+        var right = 0, left = 0
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            guard let letter = word.unicodeScalars.first(where: \.properties.isAlphabetic) else { continue }
+            switch letter.value {
+            case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF: right += 1
+            default: left += 1
+            }
+        }
+        return right > 0 && right >= left
+    }
+
+    func turn() {
+        let right = Self.readsFromRight(string)
+        guard right != (alignment == .right) else { return }
+        baseWritingDirection = right ? .rightToLeft : .leftToRight
+        alignment = right ? .right : .left
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        if !hasMarkedText() { turn() }
+    }
+
+    /// Tandem is never the app in front: the first click must already put the cursor here.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func doCommand(by selector: Selector) {
         let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
@@ -120,27 +146,42 @@ final class BoxText: NSTextView {
     }
 }
 
+/// Keeps the text as wide as the box, so that a long line goes on below instead of out of sight.
+private final class BoxScroll: NSScrollView {
+    var onWidth: () -> Void = {}
+    override func layout() {
+        super.layout()
+        guard let text = documentView, abs(text.frame.width - contentSize.width) > 0.5 else { return }
+        text.setFrameSize(NSSize(width: contentSize.width, height: text.frame.height))
+        onWidth()
+    }
+}
+
 private struct BoxField: NSViewRepresentable {
     @ObservedObject var model: WriteModel
 
     func makeCoordinator() -> Watcher { Watcher(model) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = BoxScroll()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
         scroll.borderType = .noBorder
         let text = BoxText.make(model)
         text.string = model.text
+        text.turn()
         text.delegate = context.coordinator
         scroll.documentView = text
-        DispatchQueue.main.async { context.coordinator.measure(text) }
+        scroll.onWidth = { [weak text, weak watcher = context.coordinator] in
+            DispatchQueue.main.async { if let text, let watcher { watcher.measure(text) } }
+        }
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? BoxText, text.string != model.text, !text.hasMarkedText() else { return }
         text.string = model.text
+        text.turn()
         DispatchQueue.main.async { context.coordinator.measure(text) }
     }
 

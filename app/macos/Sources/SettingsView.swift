@@ -248,6 +248,13 @@ final class SettingsModel: ObservableObject {
         set { change("rest", newValue) }
     }
 
+    /// How they want things done, in their words: the AI gets it with every request.
+    var instructions: String {
+        get { services.defaults.string(forKey: "instructions") ?? "" }
+        set { change("instructions", String(newValue.trimmed.prefix(Self.instructionsLimit))) }
+    }
+    static let instructionsLimit = 2000  // (as in tandem/decide/runner.py)
+
     /// What Soniox is told to expect.
     var languages: String {
         get { services.defaults.string(forKey: "languages") ?? Core.languagesDefault }
@@ -336,7 +343,7 @@ struct SettingsView: View {
                     case .general: GeneralPane(model: model)
                     case .ai: AIPane(model: model)
                     case .hearing: HearingPane(model: model)
-                    case .memory: MemoryPane(store: model.memory)
+                    case .memory: MemoryPane(store: model.memory, model: model)
                     case .permissions: PermissionsPane(model: model)
                     }
                 }

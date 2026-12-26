@@ -163,7 +163,7 @@ class Action:
     direction: str = ""  # SCROLL: up/down/left/right
     raw: str = ""  # the planner line this came from
     id: str = ""  # set by the runner, e.g. "a17"
-    shape: str = ""  # DRAW: circle | box | arrow | underline | label | line | clear; CANVAS: set | update | clear
+    shape: str = ""  # DRAW: circle | box | arrow | underline | label | line | clear; CANVAS: set | update | clear; SCROLL: nonstop
     name: str = ""  # CANVAS: which widget
     keep: bool = False  # CANVAS: stays when the user moves on to something else (a timer)
     colour: str = ""  # DRAW: a colour name, or "" for the default

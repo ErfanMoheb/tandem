@@ -20,6 +20,9 @@ _SKIP = re.compile(r"/\.|/node_modules/|/site-packages/|/__pycache__/|\.(?:app|p
 _KINDS = {"pdf": "com.adobe.pdf", "image": "public.image", "photo": "public.image", "picture": "public.image",
           "video": "public.movie", "audio": "public.audio", "folder": "public.folder"}
 
+# whose insides are worth looking into: not programs, logs and settings
+_DOCUMENTS = frozenset(["pdf", "doc", "docx", "pages", "txt", "md", "rtf", "rtfd", "odt", "xls", "xlsx", "numbers", "csv", "ppt", "pptx", "key", "html", "htm", "epub", "tex", "eml"])
+
 
 def _words(query: str) -> list[str]:
     return [w for w in re.split(r"[^\w.-]+", query) if w.strip(".-")]
@@ -76,6 +79,20 @@ def _mdfind(folder: str, query: str, timeout_s: float = 4.0) -> str:
         return ""
 
 
+def _listed(folder: str, words: list[str]) -> list[tuple[str, str]]:
+    """The folder itself, for one Spotlight does not index (or not yet: a download just now)."""
+    rows = []
+    try:
+        with os.scandir(folder) as entries:
+            for e in entries:
+                if not e.name.startswith(".") and all(w.lower() in e.name.lower() for w in words):
+                    when = datetime.fromtimestamp(e.stat().st_mtime).astimezone()
+                    rows.append((when.strftime("%Y-%m-%d %H:%M:%S %z"), e.path))
+    except OSError:
+        return []
+    return sorted(rows, reverse=True)
+
+
 def find_files(query: str, folder: str = "", limit: int = 10, *, home: str | None = None,
                run: Callable[[str, str], str] = _mdfind) -> list[str]:
     """Paths (with ~) and when each changed, for the planner. Blocking."""
@@ -84,5 +101,8 @@ def find_files(query: str, folder: str = "", limit: int = 10, *, home: str | Non
     rows = parse(run(where, by_name(query)), home)
     if len(rows) < 3 and _words(query):
         seen = {p for _, p in rows}
-        rows += [r for r in parse(run(where, by_text(query)), home) if r[1] not in seen]
+        rows += [r for r in parse(run(where, by_text(query)), home)
+                 if r[1] not in seen and r[1].rpartition(".")[2].lower() in _DOCUMENTS]
+    if folder and not rows:
+        rows = _listed(where, _words(query))
     return describe(rows[:limit], home)

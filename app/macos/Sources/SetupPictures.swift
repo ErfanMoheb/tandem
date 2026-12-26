@@ -233,7 +233,7 @@ enum Pictures {
         }
         Updater.shared.pretend(.idle)
         shoot("control", CGSize(width: 390, height: 1320), ControlSheet())
-        shoot("write", CGSize(width: 390, height: 580), WriteSheet())
+        shoot("write", CGSize(width: 390, height: 620), WriteSheet())
 
         // the menu-bar icon at 1x, 4x, on both bars
         shoot("menubar", CGSize(width: 360, height: 360), MenuBarSheet())

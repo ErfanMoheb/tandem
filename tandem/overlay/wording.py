@@ -72,7 +72,7 @@ def describe(action: Action, label: str = "") -> str:
             return f"Going to {clip(site_name(action.text), 48)}"
         return f"Opening {clip(action.text, 48)}"
     if k == ActionKind.SCROLL:
-        return f"Scrolling {action.direction or 'down'}"
+        return f"Scrolling {action.direction or 'down'}" + (" until you say stop" if action.shape == "nonstop" else "")
     if k == ActionKind.WAIT:
         return "Waiting for the page"
     if k == ActionKind.FILES:

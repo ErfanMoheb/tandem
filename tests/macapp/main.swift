@@ -206,7 +206,16 @@ do {
     box.take(board)
     check(box.string == "\"/tmp/my file.pdf\" ", "a file becomes its path")
     board.releaseGlobally()
-    check(box.baseWritingDirection == .natural && box.alignment == .natural, "Persian is written from the right")
+    for (text, right) in [("یادداشت‌ها رو باز کن", true), ("YouTube رو باز کن", true), ("open گوگل now", false), ("open Notes", false), ("", false), ("123", false)] {
+        check(BoxText.readsFromRight(text) == right, "\(text) reads from the \(right ? "right" : "left")")
+    }
+    box.string = "YouTube رو باز کن"
+    box.didChangeText()
+    check(box.alignment == .right && box.baseWritingDirection == .rightToLeft, "Persian is written from the right")
+    box.string = "open Notes"
+    box.didChangeText()
+    check(box.alignment == .left && box.baseWritingDirection == .leftToRight, "and English from the left")
+    check(box.acceptsFirstMouse(for: nil), "the first click puts the cursor in the box, whatever app is in front")
     check(!box.isAutomaticQuoteSubstitutionEnabled && !box.isAutomaticSpellingCorrectionEnabled, "nothing is changed on the way")
     check(WriteBox.height(lines: 3, pasted: true) > WriteBox.height(lines: 1, pasted: false), "it grows")
 }
@@ -215,6 +224,13 @@ do {
     let window = Floating.make(UpdateView(), size: UpdateView.size)
     window.takesKeyboard = true
     check(window.canBecomeKey && !window.canBecomeMain, "the box can have the keyboard; the front it never takes")
+    let settings = SettingsModel(services, memory: MemoryStore(file: URL(fileURLWithPath: "/nonexistent/memory.json")))
+    var restarts = 0
+    settings.onCoreChange = { restarts += 1 }
+    settings.instructions = "  Use Apple Mail for email.\n"
+    check(settings.instructions == "Use Apple Mail for email." && restarts == 1, "how they want things done is kept, and the core hears of it")
+    settings.instructions = String(repeating: "x", count: 5000)
+    check(settings.instructions.count == SettingsModel.instructionsLimit, "within a limit: it goes with every request")
 }
 
 // --- updating from inside the app

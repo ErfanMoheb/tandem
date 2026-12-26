@@ -5,6 +5,7 @@ rule is unsure it returns no actions and the utterance goes to the planner. Bein
 worse than being slow here, so every rule is conservative:
 
     scroll up/down/left/right [n | a lot | a bit | to the top/bottom]   page up / page down
+    keep scrolling [up | down], scroll slowly (until they say something)
     go back / go forward                open <app|url> / switch to <app>
     type <text>                         press/hit <key combo> ("command shift t", "escape")
     click/press <name>                  only when exactly one element matches the name
@@ -57,6 +58,15 @@ _SCROLL_TO = re.compile(
     re.IGNORECASE,
 )
 _PAGE = re.compile(r"^(?:press\s+|hit\s+)?page\s+(?P<dir>up|down)$", re.IGNORECASE)
+
+# "keep scrolling", "scroll down slowly", "scroll until I stop": goes on until they say something
+_ON_AND_ON = r"(?:slowly|continuously|non-?\s?stop|automatically|by\s+itself|on\s+and\s+on|and\s+(?:do\s?n.?t|never)\s+stop|(?:un)?til+\s+i\s+(?:say\s+(?:so|stop)|stop(?:\s+you)?|tell\s+you(?:\s+to\s+stop)?))"
+_KEEP_SCROLLING = re.compile(
+    r"^(?:(?:keep(?:\s+on)?|continue|carry\s+on|start)\s+scrolling|auto-?\s?scroll)(?:\s+(?:the\s+|this\s+)?(?:page|screen|window|feed))?"
+    rf"(?:\s+(?P<dir>up|down))?(?:\s+{_ON_AND_ON})?$"
+    rf"|^scroll(?:\s+(?:the\s+|this\s+)?(?:page|screen|window|feed))?(?:\s+(?P<dir2>up|down))?\s+{_ON_AND_ON}$",
+    re.IGNORECASE,
+)
 
 # ---- navigation
 _BACK = re.compile(r"^(?:go|navigate|move)\s+back(?:\s+a\s+page|\s+one\s+page)?$|^back$|^previous page$", re.IGNORECASE)
@@ -410,6 +420,10 @@ class RuleRouter(IntentRouter):
             combo = ("cmd+up" if end == "top" else "cmd+down") if self.is_mac else (
                 "ctrl+home" if end == "top" else "ctrl+end")
             return self._key(combo, "scroll_to_" + end)
+        if m := _KEEP_SCROLLING.match(text):
+            d = (m.group("dir") or m.group("dir2") or "down").lower()
+            return RouteResult([Action(ActionKind.SCROLL, direction=d, amount=1, shape="nonstop",
+                                       raw=f"scroll {d} nonstop")], 1.0, "keep_scrolling")
         m = _SCROLL.match(text)
         if not m:
             return None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 from datetime import UTC, datetime, timedelta
 
 from tandem.platforms.macos.files import by_name, by_text, describe, find_files, parse
@@ -61,3 +63,19 @@ def test_a_folder_alone_lists_its_newest_files():
     seen = []
     find_files("", "~/Downloads", home=HOME, run=lambda folder, query: seen.append((folder, query)) or "")
     assert len(seen) == 1 and seen[0][0].endswith("/Downloads") and not seen[0][0].startswith("~")
+
+
+def test_a_folder_that_is_not_indexed_is_read_itself(tmp_path):
+    for name, age in (("Old plan.txt", 200_000), ("Garden plan.pdf", 0), (".hidden plan", 0), ("song.mp3", 0)):
+        (tmp_path / name).write_text("x")
+        os.utime(tmp_path / name, (time.time() - age,) * 2)
+    found = find_files("plan", str(tmp_path), home=HOME, run=lambda f, q: "")
+    assert [f.split('"')[1].rpartition("/")[2] for f in found] == ["Garden plan.pdf", "Old plan.txt"]
+    assert len(find_files("", str(tmp_path), home=HOME, run=lambda f, q: "")) == 3
+    assert find_files("plan", str(tmp_path / "nowhere"), home=HOME, run=lambda f, q: "") == []
+
+
+def test_words_inside_programs_and_logs_do_not_count():
+    texts = "\n".join(row(f"{HOME}/{n}") for n in ("work/emoji.go", "work/today.log", "notes/Trip.md"))
+    found = find_files("garden", home=HOME, run=lambda f, q: texts if "TextContent" in q else "")
+    assert len(found) == 1 and "Trip.md" in found[0]

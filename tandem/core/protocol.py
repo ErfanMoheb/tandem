@@ -4,7 +4,7 @@ Grammar (case-insensitive verbs):
 
     click <target>                 double_click <target>       right_click <target>
     move <target>                  drag <target> to <target>
-    scroll <up|down|left|right> [<n>] [on <target>]
+    scroll <up|down|left|right> [<n> | nonstop] [on <target>]
     type "<text>" [into <target>]
     key <combo>                    e.g. key cmd+shift+t, key enter
     open "<app name or url>"
@@ -121,12 +121,16 @@ def parse_line(line: str) -> Action | None:
         if rest and rest[0].isdigit():
             amount = int(rest[0])
             rest = rest[1:]
+        nonstop = bool(rest) and rest[0].lower() == "nonstop"
+        if nonstop:
+            amount, rest = 1, rest[1:]
         target = None
         if rest:
             if len(rest) != 2 or rest[0].lower() != "on":
                 raise ParseError(f"use: scroll <dir> [n] [on <target>]: {raw}")
             target = parse_target(rest[1])
-        return Action(ActionKind.SCROLL, target=target, direction=direction, amount=amount, raw=raw)
+        return Action(ActionKind.SCROLL, target=target, direction=direction, amount=amount, raw=raw,
+                      shape="nonstop" if nonstop else "")
 
     if verb == "type":
         if not args:
@@ -383,7 +387,7 @@ def format_action(a: Action) -> str:
     if k == ActionKind.DRAG:
         return f"drag {format_target(a.target)} to {format_target(a.to)}"  # type: ignore[arg-type]
     if k == ActionKind.SCROLL:
-        s = f"scroll {a.direction} {a.amount}"
+        s = f"scroll {a.direction} {a.shape or a.amount}"
         return s + (f" on {format_target(a.target)}" if a.target else "")
     if k == ActionKind.TYPE:
         s = f"type {json.dumps(a.text)}"

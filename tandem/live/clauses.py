@@ -19,7 +19,8 @@ _VERBS = (
     "show|hide|move|rename|add|turn|set|run|check|read|tell|look|navigate|visit|zoom|quit|"
     "minimize|maximise|maximize|share|attach|forward|archive|mute|unmute|call|join|book|order|put|"
     "take|get|give|do|try|use|change|fix|undo|redo|drag|resize|arrange|summari[sz]e|translate|"
-    "explain|list|count|compare|fill|enter|insert|schedule|draft|post|like|follow|subscribe"
+    "explain|list|count|compare|fill|enter|insert|schedule|draft|post|like|follow|subscribe|"
+    r"(?:keep|continue)\s+scrolling|auto-?\s?scroll"
 )
 # A separator, in order of preference: a sequencing phrase, a sentence end followed by more
 # words, or a bare "and" that is followed by a command verb.
