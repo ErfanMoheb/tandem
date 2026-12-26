@@ -38,6 +38,8 @@ class FakePlatform(Platform):
         self.window = "Untitled"
         self.elements = demo_elements()
         self.performed: list[Action] = []
+        self.files: list[str] = []  # what find_files() finds: lines with these words
+        self.file_queries: list[tuple[str, str]] = []
         self.screenshots: list[str] = []  # paths save_screenshot() was given (nothing is written)
         self.focused: str | None = None
         self.action_delay_ms = action_delay_ms
@@ -58,6 +60,11 @@ class FakePlatform(Platform):
 
     def screen_size(self) -> tuple[int, int]:
         return (800, 600)
+
+    async def find_files(self, query: str, folder: str = "", limit: int = 10) -> list[str]:
+        self.file_queries.append((query, folder))
+        words = query.lower().split()
+        return [f for f in self.files if all(w in f.lower() for w in words)][:limit]
 
     async def save_screenshot(self, path: str) -> None:
         self.screenshots.append(path)

@@ -106,6 +106,18 @@ def is_remark(text: str) -> bool:
     return 0 < len(words) <= 7 and all(w in _ACK_WORDS for w in words) and any(w in _ACK_CORE for w in words)
 
 
+_FASTER = re.compile(r"^(?:(?:a )?(?:bit|little|lot|much) )?(?:(?:go|scroll|move) )?(?:(?:a )?(?:bit|little|lot|much) )?(?:faster|quicker|speed (?:it )?up)$"
+                     r"|^(?:یکم |یه کم |یه ذره |کمی )?(?:تند ?تر|سریع ?تر)(?: برو| کن| اسکرول کن)?$")
+_SLOWER = re.compile(r"^(?:(?:a )?(?:bit|little|lot|much) )?(?:(?:go|scroll|move) )?(?:(?:a )?(?:bit|little|lot|much) )?(?:slower|slow (?:it )?down|too fast)$"
+                     r"|^(?:یکم |یه کم |یه ذره |کمی )?(?:اروم ?تر|یواش ?تر|اهسته ?تر|کند ?تر)(?: برو| کن| اسکرول کن)?$")
+
+
+def scroll_pace(text: str) -> float | None:
+    """How many times faster "faster" or "slower" means, or None when this is neither."""
+    words = persian.fold(text).replace("\u200c", " ").strip(" .!،") if persian.is_persian(text) else normalise(text)
+    return 1.8 if _FASTER.match(words) else 1 / 1.8 if _SLOWER.match(words) else None
+
+
 _CORRECTION = re.compile(
     r"^(?:no|nope|not|wait|hold on|hang on|actually|sorry|instead|wrong|dont|do not|cancel|undo|never mind|"
     r"thats wrong|thats not|i said|i meant|i mean)\b|\b(?:instead|wrong|not that|not this|i said|i meant)\b"
@@ -483,7 +495,7 @@ class Conductor:
         not shown: each time costs a call, so there must be something in it to act on."""
         if not getattr(self.agent, "conversation", False) or not hasattr(self.agent, "draft") \
                 or getattr(self.agent, "planner", None) is None \
-                or self._confirming or self._asked or self.queue or talks_about_it(text):
+                or self._confirming or self._asked or self.queue or self._scrolls() or talks_about_it(text):
             return False
         correction = is_correction(text) or bool(_TURNS_BACK.search(text))
         if self.drafting:
@@ -538,17 +550,21 @@ class Conductor:
             self.safety.pause(text)  # any speech stops the count until a go word
 
     async def hear(self, text: str, words: Words | None = None, *, began_ms: float | None = None,
-                   whole: bool = True, utterance: int | None = None) -> str:
+                   whole: bool = True, utterance: int | None = None, typed: bool = False) -> str:
         """Act on one finished utterance. Returns the decision (for logs and tests).
         `words`: where it stands in what was said, so that the overlay can mark it. `began_ms`:
         when they began to say it (default: just now). `whole`: it is all they said; only then
-        can it be a yes ("go ahead and stop it" is not one). `utterance`: which one it is."""
+        can it be a yes ("go ahead and stop it" is not one). `utterance`: which one it is.
+        `typed`: written in the app's box, so it is meant for us, however short."""
         text = text.strip()
         decision, arg = await self._answer(text, began_ms, whole, words[0] if words else utterance) \
-            or await self._decide(text)
+            or await self._decide(text, typed)
         self._picked_up(words, decision, arg)
         self.decisions.append((text, decision, arg))
-        log.info("heard %r -> %s %s", text, decision, arg)
+        if typed:  # (what is typed may be a password: never in the log)
+            log.info("typed (%d characters) -> %s", len(text), decision)
+        else:
+            log.info("heard %r -> %s %s", text, decision, arg)
         return decision
 
     async def hear_more(self, clause: str, earlier: list[str], words: Words | None = None) -> str:
@@ -562,6 +578,8 @@ class Conductor:
             decision, arg = "told", clause
         elif await self._dismissed(clause):
             decision, arg = "dismiss", "overlay cleared"
+        elif await self._while_scrolling(clause):
+            decision, arg = "pace", clause
         elif is_noise(clause):
             decision, arg = "ignore", "noise"
         elif is_stop_phrase(clause) or self.is_move(clause):
@@ -609,7 +627,7 @@ class Conductor:
             # ("open the settings" goes on as "...of the mail app" more often than not)
             return all(a.kind == ActionKind.OPEN for a in actions) and self.opens_something(clause) \
                 and not re.search(r"\bthe\s+\w+$", clause, re.IGNORECASE)
-        return all(a.kind == ActionKind.SCROLL or a.kind == ActionKind.KEY and a.text in _HARMLESS_KEYS
+        return all(a.kind == ActionKind.SCROLL and not a.shape or a.kind == ActionKind.KEY and a.text in _HARMLESS_KEYS
                    for a in actions)
 
     def quick(self, clause: str) -> bool:
@@ -629,6 +647,10 @@ class Conductor:
     def _routable(self, clause: str) -> bool:
         """True when the rule router can do this without a model (it must get the bare words)."""
         return bool(self._route(clause))
+
+    def by_rule(self, step: str) -> bool:
+        """The rules can do this step without a model."""
+        return self._surely_routable(step)
 
     def _surely_routable(self, clause: str) -> bool:
         """Not "open the report", which the rules would take for an app called Report."""
@@ -695,8 +717,28 @@ class Conductor:
         self._confirming = False
         return "approve", ""
 
-    async def _decide(self, text: str) -> tuple[str, str]:
+    def _scrolls(self) -> bool:
+        going = getattr(self.agent, "scrolling", None)
+        return callable(going) and bool(going())
+
+    async def _while_scrolling(self, text: str, typed: bool = False) -> bool:
+        """"Keep scrolling" goes on until the next request. "Faster" and "slower" change its
+        pace (True: that was all); anything else that is meant for us ends it and is done."""
+        if not self._scrolls():
+            return False
+        if (times := scroll_pace(text)) is not None:
+            self.agent.scroll_faster(times)
+            return True
+        meant = typed or not (is_noise(text) or is_remark(text)) and (
+            len(normalise(text).split()) > 1 or self._routable(text) or self.is_move(text))
+        if meant and not is_stop_phrase(text):
+            await self.agent.stop()
+        return False
+
+    async def _decide(self, text: str, typed: bool = False) -> tuple[str, str]:
         words = normalise(text)
+        if await self._while_scrolling(text, typed):
+            return "pace", text
         if await self._close_draft(text):
             return "told", text
         if self.is_move(text):
@@ -711,7 +753,7 @@ class Conductor:
             return "ignore", "agreement"
         if not self._confirming and await self._dismissed(text):
             return "dismiss", "overlay cleared"
-        if not self._asked:  # a reply to the agent's own question can be one word: let it through
+        if not self._asked and not typed:  # a reply to the agent's own question can be one word: let it through
             if is_noise(text) or is_remark(text):
                 return "ignore", "noise"
             talking = getattr(self.agent, "conversation", False) and now_ms() - self._last_end_ms < 45_000
@@ -731,7 +773,7 @@ class Conductor:
             return "continue", ""
         if not self._busy():
             self._recent_steps.clear()
-            if self._asked and (chosen := closest_choice(text, self._choices)):
+            if self._asked and not typed and (chosen := closest_choice(text, self._choices)):
                 text = f'{chosen} (heard as "{text}")'  # "Oscar", to "Oskar or Ana?"
             await self.agent.steer(text)  # starts a task, or answers the agent's own question
             return "start", text

@@ -21,6 +21,7 @@ import os
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
+from ..core import persian
 from ..core.events import EventBus, SpeechFinal, SpeechPartial
 from ..core.interfaces import LatencyRecorder, SpeechSource
 from ..core.types import now_ms
@@ -39,12 +40,13 @@ class SonioxError(RuntimeError):
 
 def build_config(*, sample_rate: int, language_hints: Iterable[str], terms: Iterable[str],
                  model: str = MODEL) -> dict[str, Any]:
+    spoken = list(dict.fromkeys(language_hints)) or ["en"]
     config: dict[str, Any] = {
         "model": model,
         "audio_format": "pcm_s16le",
         "sample_rate": sample_rate,
         "num_channels": 1,
-        "language_hints": list(dict.fromkeys(language_hints)) or ["en"],
+        "language_hints": spoken,
         "enable_endpoint_detection": True,
         # each word comes back with its language, so speech in other languages (a song, a
         # video playing nearby) can be told apart from the user and dropped
@@ -54,13 +56,42 @@ def build_config(*, sample_rate: int, language_hints: Iterable[str], terms: Iter
         "endpoint_sensitivity": 0.3,
         "max_endpoint_delay_ms": 1200,
     }
-    words = [t for t in dict.fromkeys(terms) if t][:300]
-    if words:
-        config["context"] = {
-            "general": [{"key": "domain", "value": "voice commands to control a computer"}],
-            "terms": words,
-        }
+    if len(spoken) == 1:
+        # Only this language is ever written. The service advises it for one language, not for two:
+        # there an accent can make it take one for the other, and it would write the wrong script.
+        config["language_hints_strict"] = True
+    context: dict[str, Any] = {
+        "general": [{"key": "domain", "value": "voice commands to control a computer"},
+                    {"key": "speaker", "value": "one person, talking to an assistant on their Mac"}]}
+    if (about := " ".join(_ABOUT[lang] for lang in spoken if lang in _ABOUT)):
+        context["text"] = about
+    if (words := _within(dict.fromkeys(t for t in terms if t), TERMS_CHARS)):
+        context["terms"] = words
+    config["context"] = context
     return config
+
+
+# The service refuses a stream whose context is over 8,000 tokens (about 10,000 characters of
+# English; other scripts take more), and then nothing is heard at all: stay well under it.
+TERMS_CHARS = 5000
+# What is usually said, as it should be written. The service leans towards these words, so nothing
+# here that agrees, sends, closes or deletes: noise must not turn into "send it".
+_ABOUT = {
+    "en": "Short orders in English, maybe with an accent: open Chrome, go to YouTube, open a new tab, "
+          "scroll down, find my report, what does this say, stop.",
+    "fa": "دستورهای کوتاه به فارسی محاوره‌ای، با اسم انگلیسی برنامه‌ها و سایت‌ها وسط جمله: کروم رو باز کن، بعد برو تو یوتیوب، "
+          "یه تب جدید باز کن، برو پایین، فایل گزارشم رو پیدا کن، اینجا چی نوشته، وایسا.",
+}
+
+
+def _within(terms: Iterable[str], chars: int, most: int = 300) -> list[str]:
+    out: list[str] = []
+    for term in terms:
+        chars -= len(term) + 4
+        if chars < 0 or len(out) >= most:
+            break
+        out.append(term)
+    return out
 
 
 def common_word_prefix(a: str, b: str) -> str:
@@ -294,7 +325,7 @@ class SonioxSpeech(SpeechSource):
             if not done:
                 # Nothing new from the service: the speaker has paused. Words settle with time,
                 # not with new messages, so look again and say so if more of the text is firm.
-                if utt.text and not utt.foreign(self.allowed):
+                if utt.text and not self._foreign(utt):
                     stable = utt.stable(now_ms())
                     if len(stable) > len(last_stable):
                         last_stable = stable
@@ -320,7 +351,7 @@ class SonioxSpeech(SpeechSource):
             text = utt.text
             if text:
                 self._last_words_ms = now_ms()
-            other = utt.foreign(self.allowed)
+            other = self._foreign(utt)
             if text and text != last_partial and not ended and not other:
                 last_partial = text
                 last_stable = utt.stable(now_ms())
@@ -335,6 +366,11 @@ class SonioxSpeech(SpeechSource):
                 utt, last_partial, last_stable = Utterance(), "", ""
             if msg.get("finished"):
                 return False
+
+    def _foreign(self, utt: Utterance) -> bool:
+        """Speech to drop. Never a word that stops Tandem: one short word is easily taken for
+        another language ("وایسا" for Arabic)."""
+        return utt.foreign(self.allowed) and persian.fold(utt.text).strip(" .!،؟?") not in persian.STOP
 
     async def _hints_are_stale(self) -> bool:
         """True when it is quiet and the hint words on offer differ enough from the ones this

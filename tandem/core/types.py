@@ -129,6 +129,7 @@ class ActionKind(str, Enum):
     POINT = "point"  # ask the pointer model (Dexter-1) to find and act on a described target
     WAIT = "wait"
     SHOW = "show"  # point something out to the user, who does the step themselves (teaching)
+    FILES = "files"  # find the user's own files by name or content and get the paths back
     FIND = "find"  # search all the text in the window and get the matches back (no screen change)
     DRAW = "draw"  # draw on the overlay: circle, box, arrow, underline, label, line; or clear
     FACES = "faces"  # find the faces visible on screen (camera, video, photo): targets #face1...
@@ -162,7 +163,7 @@ class Action:
     direction: str = ""  # SCROLL: up/down/left/right
     raw: str = ""  # the planner line this came from
     id: str = ""  # set by the runner, e.g. "a17"
-    shape: str = ""  # DRAW: circle | box | arrow | underline | label | line | clear; CANVAS: set | update | clear
+    shape: str = ""  # DRAW: circle | box | arrow | underline | label | line | clear; CANVAS: set | update | clear; SCROLL: nonstop
     name: str = ""  # CANVAS: which widget
     keep: bool = False  # CANVAS: stays when the user moves on to something else (a timer)
     colour: str = ""  # DRAW: a colour name, or "" for the default

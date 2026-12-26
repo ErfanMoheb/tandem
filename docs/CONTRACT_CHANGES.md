@@ -20,3 +20,8 @@
 - The `profile "<name>"` line, parsed as `open "chrome-profile:<name>"` (`protocol.CHROME_PROFILE`): Chrome opened as one of the user's profiles.
 - `events.CanvasSignal(name, data, state, widget)`: a canvas page called `Tandem.signal(name, data)`; the conductor turns it into a turn of the running task (`Agent.signal`, `TaskRunner.signal`), with a screenshot taken when it came. `build_turn_text(signals=, faces=)` (optional). Additive.
 - `draw clear all` (protocol): `draw clear` alone now keeps name tags on faces unless the user just asked to clear; `all` takes them too. Additive.
+- `ActionKind.FILES` and the `files "<words>" [in "<folder>"]` line; `Platform.find_files(query, folder, limit)` (non-abstract, none by default): the user's own files by name or content, newest first (Spotlight on macOS).
+- `{{pasted}}` in the text of a `type` line stands for what the user pasted into the app's box; `decide/pasted.py`, `Agent.pasted`, `build_turn_text(pasted=...)` (optional), the event `PastedTaken`.
+- `HotkeyPressed.name` may be "on" or "off" besides "toggle". `tandem live --control` takes `on`, `off`, `stop`, `say "<JSON text>"` and `pasted "<JSON text>"` on stdin, and says `"mic"` with every state.
+- `scroll <up|down|left|right> nonstop` (`Action.shape == "nonstop"`): scrolls a line at a time until the task is stopped, at most ten minutes. `TaskRunner.scrolling`, `scroll_faster(times)`, and the same on `Agent`.
+- `Agent.instructions` (from `TANDEM_INSTRUCTIONS`) and `TaskRunner(instructions=...)`: how the user wants things done, added to the system prompt, at most 2,000 characters.

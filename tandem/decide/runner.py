@@ -93,6 +93,7 @@ from ..safety.answer import not_done
 from ..safety.card import category, yes_is_for
 from . import intent
 from .follow import FaceFollower, head
+from .pasted import Pasted
 from .prompt import (
     SCREENSHOT_REQUEST,
     ScreenshotPolicy,
@@ -109,7 +110,13 @@ STOP_PHRASES = {
     "stop", "cancel", "never mind", "nevermind", "abort", "halt", "stop it", "cancel that",
     "cancel it", "forget it", "stop that", "stop stop", "wait stop", "no stop", "quit",
 }
-_META = {ActionKind.SAY, ActionKind.ASK, ActionKind.DONE, ActionKind.WAIT, ActionKind.FIND, ActionKind.SHOW,
+SCROLL_EVERY_MS = 400.0  # "keep scrolling": a line this often, until "faster" or "slower"
+SCROLL_LIMIT_MS = 600_000.0  # and nobody means longer than ten minutes
+INSTRUCTIONS_CHARS = 2000  # of what they wrote in Settings: it is sent with every request
+_THEIR_WAY = ("HOW THIS USER WANTS THINGS DONE. They wrote it themselves in Settings: follow it whenever it applies, "
+              "unless a request says otherwise. It never replaces a yes that a risky step needs.\n")
+_META = {ActionKind.SAY, ActionKind.ASK, ActionKind.DONE, ActionKind.WAIT, ActionKind.FIND, ActionKind.FILES,
+         ActionKind.SHOW,
          ActionKind.DRAW, ActionKind.FACES, ActionKind.CANVAS, ActionKind.IGNORE, ActionKind.REMEMBER,
          ActionKind.FORGET, ActionKind.SCREENSHOT}
 _RISK_ORDER = {Risk.SAFE: 0, Risk.NORMAL: 1, Risk.CONFIRM: 2, Risk.BLOCKED: 3}
@@ -118,7 +125,7 @@ _BULLET = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 _TAG = re.compile(r"</?[A-Za-z_][\w:.-]*(?:\s[^<>]*)?>")
 _VERBS = {
     "click", "double_click", "doubleclick", "right_click", "rightclick", "move", "hover", "drag",
-    "scroll", "type", "key", "open", "wait", "find", "show", "say", "ask", "done", "draw", "faces", "canvas", "window",
+    "scroll", "type", "key", "open", "wait", "find", "files", "show", "say", "ask", "done", "draw", "faces", "canvas", "window",
     "ignore", "remember", "forget", "screenshot", "profile",
 }
 CAMERA_APPS = {"Photo Booth", "FaceTime", "QuickTime Player", "zoom.us"}
@@ -393,6 +400,8 @@ class TaskRunner:
         canvas_wait_s: float = 1.5,
         memory: Memory | None = None,
         idle_s: float = 600.0,
+        pasted: Pasted | None = None,
+        instructions: str = "",
     ) -> None:
         self.platform = platform
         self.planner = planner
@@ -406,6 +415,10 @@ class TaskRunner:
         self.settler = settler or Settler(max_elements=max_elements)
         self.screenshot_policy = screenshot_policy or ScreenshotPolicy()
         self.conversation = conversation
+        self.scroll_every_ms = SCROLL_EVERY_MS
+        self._scrolling = False
+        self._new_pace = asyncio.Event()
+        self.pasted = pasted or Pasted()  # what the user put into the box for their request
         self.memory = memory
         self._told_memory = ""  # what the planner was last shown of it, so it is not repeated
         # Drawings outlive the task that made them (a name tag stays until it is cleared), and
@@ -420,6 +433,8 @@ class TaskRunner:
         rules = [] if pointer is not None else [_NO_POINTER_RULE]
         if conversation:
             rules.append(_CONVERSATION_RULE)
+        if instructions.strip():
+            rules.append(_THEIR_WAY + instructions.strip()[:INSTRUCTIONS_CHARS])
         self.system_prompt = system_prompt or build_system_prompt(
             getattr(platform, "name", "macos"), extra_rules="\n".join(rules),
         )
@@ -819,6 +834,7 @@ class TaskRunner:
             text = build_turn_text(
                 speaking=self._shown,
                 observation=obs, task=task_line, user_notes=notes, results=self._feedback,
+                pasted="" if gated else self.pasted.take(),
                 asked=self._asked if len(self._asked) + gated > 1 else None,
                 overlay=self.follower.items.describe(), known=self._known(_turn),
                 screenshot_attached=bool(images), live_notes=self._take_live_notes(),
@@ -1066,6 +1082,8 @@ class TaskRunner:
                     continue
                 if action is None:
                     continue
+                if action.kind == ActionKind.TYPE:
+                    action.text = self.pasted.fill(action.text)
                 self._spans.end("transport")
                 self._spans.end("inference")
                 action.id = self._take_id()
@@ -1214,6 +1232,8 @@ class TaskRunner:
                 return False
             if action is None:
                 continue
+            if action.kind == ActionKind.TYPE:
+                action.text = self.pasted.fill(action.text)
             action.id = self._take_id()
             ex = await self._execute(action)
             if ex.note:
@@ -1342,10 +1362,39 @@ class TaskRunner:
         where = f" (hit #{hits[0]})" if hits else ""
         return _Exec(True, f"ok: {line}{where}")
 
+    async def _keep_scrolling(self, action: Action, snap: AXSnapshot | None) -> ActionResult:
+        """A line at a time until the task is stopped (whatever they say next does that), so
+        that nobody has to say "scroll down" again and again."""
+        one = Action(ActionKind.SCROLL, target=action.target, direction=action.direction, amount=1, id=action.id)
+        self.scroll_every_ms, self._scrolling = SCROLL_EVERY_MS, True
+        until = now_ms() + SCROLL_LIMIT_MS
+        try:
+            while True:
+                result = await self.platform.perform(one, snap)
+                if not result.ok or now_ms() >= until:
+                    return result
+                one.target = None  # the pointer is there now, and it is the user's to move
+                self._new_pace.clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._new_pace.wait(), self.scroll_every_ms / 1000)
+        finally:
+            self._scrolling = False
+
+    @property
+    def scrolling(self) -> bool:
+        """In the middle of a scroll that goes on until they say something."""
+        return self.running and self._scrolling
+
+    def scroll_faster(self, times: float) -> None:
+        self.scroll_every_ms = min(3000.0, max(50.0, self.scroll_every_ms / times))
+        self._new_pace.set()
+
     async def _perform(self, action: Action, snap: AXSnapshot | None) -> ActionResult:
         """Do it. Text of several lines typed into a chat box or an email body goes in with
         Shift+Enter between the lines: a plain Enter there sends (16 Dec: a list typed into
         Gmail's body stopped at its first Enter). A last Enter stays Enter, judged as a send."""
+        if action.kind == ActionKind.SCROLL and action.shape == "nonstop":
+            return await self._keep_scrolling(action, snap)
         soft = getattr(self.safety, "soft_newlines", None)
         text = action.text.replace("\r\n", "\n")
         body = text.rstrip("\n")
@@ -1433,6 +1482,17 @@ class TaskRunner:
                 note = (f"find {json.dumps(action.text)}: nothing in this window contains that. "
                         "Try a shorter or different word.")
             return _Exec(True, note, replan=True)  # the planner needs the answer before going on
+        if k == ActionKind.FILES:
+            try:
+                found = await self.platform.find_files(action.text, action.shape)
+            except Exception as e:  # noqa: BLE001
+                found = []
+                log.warning("find_files failed: %s", e)
+            self._publish(ActionFinished(action, ActionResult(True, action.id, started_ms=t0, finished_ms=now_ms())))
+            asked = format_action(action)
+            note = f"{asked}, newest first:\n" + "\n".join(f"  - {line}" for line in found) if found else (
+                f"{asked}: no such file was found. Try fewer or other words, or ask what it is called.")
+            return _Exec(True, note, replan=True)
         if k == ActionKind.WAIT:
             await self._wait_for_change(max(0.0, min(float(action.amount), self.wait_cap_ms)))
         result = ActionResult(True, action.id, started_ms=t0, finished_ms=now_ms())

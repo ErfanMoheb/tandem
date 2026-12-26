@@ -5,28 +5,38 @@ import Carbon.HIToolbox
 /// key press away from the app in front.
 final class HotKey {
     private var ref: EventHotKeyRef?
-    private var handler: EventHandlerRef?
-    private static var action: (() -> Void)?
-
-    init?(keyCode: UInt32, modifiers: UInt32, action: @escaping () -> Void) {
-        HotKey.action = action
+    private let id: UInt32
+    private static var actions: [UInt32: () -> Void] = [:]
+    private static var lastID: UInt32 = 0
+    /// One handler for all of them: it is told which was pressed.
+    private static let handler: EventHandlerRef? = {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        let callback: EventHandlerUPP = { _, _, _ in
-            HotKey.action?()
+        var ref: EventHandlerRef?
+        let callback: EventHandlerUPP = { _, event, _ in
+            var pressed = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                    MemoryLayout<EventHotKeyID>.size, nil, &pressed) == noErr,
+                  let action = HotKey.actions[pressed.id] else { return OSStatus(eventNotHandledErr) }
+            action()
             return noErr
         }
-        guard InstallEventHandler(GetApplicationEventTarget(), callback, 1, &spec, nil, &handler) == noErr else {
-            return nil
-        }
-        let id = EventHotKeyID(signature: OSType(0x544E_444D), id: 1)  // 'TNDM'
-        guard RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr else {
+        return InstallEventHandler(GetApplicationEventTarget(), callback, 1, &spec, nil, &ref) == noErr ? ref : nil
+    }()
+
+    init?(keyCode: UInt32, modifiers: UInt32, action: @escaping () -> Void) {
+        HotKey.lastID += 1
+        id = HotKey.lastID
+        guard HotKey.handler != nil else { return nil }
+        let key = EventHotKeyID(signature: OSType(0x544E_444D), id: id)  // 'TNDM'
+        guard RegisterEventHotKey(keyCode, modifiers, key, GetApplicationEventTarget(), 0, &ref) == noErr else {
             return nil  // another app already owns this shortcut
         }
+        HotKey.actions[id] = action
     }
 
     deinit {
         if let ref { UnregisterEventHotKey(ref) }
-        if let handler { RemoveEventHandler(handler) }
+        HotKey.actions[id] = nil
     }
 }
 
@@ -39,6 +49,8 @@ struct Shortcut: Equatable {
 
     static let standard = Shortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), key: "Space")
     static let second = Shortcut(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(controlKey | optionKey), key: "T")
+    /// Puts the cursor in the box of the control window.
+    static let write = Shortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(controlKey | optionKey), key: "W")
     static let rightOptionTwice = Shortcut(keyCode: UInt32(kVK_RightOption), modifiers: 0, key: "right ⌥")
 
     var isDoubleTap: Bool { self == .rightOptionTwice }

@@ -36,3 +36,14 @@ App and site names are in `_NAMES`, whole orders in `_PHRASES`, words that stop 
 `persian.py`); risky buttons in `safety/rules.py`, yes and no in `safety/answer.py`. Add a line and
 a test. If you are not sure that an order always means one thing, leave it out: the planner gets it in
 the user's own words.
+
+## Hearing it well
+
+With Soniox, Settings > Hearing (and the menu) has **I speak**: English and Persian, English, or Persian.
+Two languages let you mix them in one sentence, but Soniox itself warns that with a strong accent it may
+then take one language for the other and write the wrong script. With one language only that one is ever
+written, so choose it when you will speak only that. Soniox is also told what such orders look like
+(`_ABOUT` in `tandem/hear/soniox.py`); no word that agrees, sends or deletes is in there, so that noise
+does not turn into one. A word that stops Tandem ("وایسا") is never dropped as another language.
+
+Not measured yet: how much each of these helps with a real voice.

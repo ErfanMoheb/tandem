@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import sys
 import threading
@@ -302,28 +303,43 @@ def _stdin_lines() -> asyncio.Queue[str]:
 
 
 async def _control(rt: LiveRuntime, stop: asyncio.Event) -> None:
-    """Commands from the app that started us, one word per line on stdin: toggle, quit."""
+    """Commands from the app that started us, one per line on stdin: toggle, on, off (listening),
+    stop (what is being done), quit; and with JSON text after the word: say (a typed request),
+    pasted (material for the next request; empty takes it back)."""
     from ..core.events import HotkeyPressed
 
     lines = _stdin_lines()
     while True:
         raw = await lines.get()
-        word = raw.strip().lower()
+        word, _, rest = raw.strip().partition(" ")
+        word = word.lower()
         if not raw or word == "quit":  # EOF: the app went away
             stop.set()
             return
-        if word == "toggle":
-            rt.agent.bus.publish(HotkeyPressed("toggle"))
+        try:
+            if word in ("toggle", "on", "off"):
+                rt.agent.bus.publish(HotkeyPressed(word))
+            elif word == "stop":
+                await rt.mode.stop_task()
+            elif word == "say":
+                await rt.mode.typed(str(json.loads(rest)))
+            elif word == "pasted":
+                rt.agent.pasted.put(str(json.loads(rest)))
+        except Exception:  # one bad line must not leave the app without its buttons
+            logging.getLogger("tandem.live").exception("could not do %r for the app", word)
 
 
 async def _report(rt: LiveRuntime) -> None:
     """State for the app, one JSON object per line on stdout. "hearing" is sent while words come
     in; the state from before follows when they end. "timing", once for a request made while
-    nothing was running: ms from its first word to its last, and to the first thing done."""
+    nothing was running: ms from its first word to its last, and to the first thing done.
+    "mic" in every state: whether it listens (a typed request also runs with the microphone off).
+    "pasted" when the pasted text has been taken for a request."""
     from ..core.events import (
         ActionStarted,
         AgentSaid,
         LiveState,
+        PastedTaken,
         SpeechFinal,
         SpeechPartial,
         TaskStatus,
@@ -334,7 +350,7 @@ async def _report(rt: LiveRuntime) -> None:
         sys.stdout.write(json.dumps(msg) + "\n")
         sys.stdout.flush()
 
-    q = rt.agent.bus.subscribe(LiveState, TaskStatus, AgentSaid, SpeechPartial, SpeechFinal, ActionStarted)
+    q = rt.agent.bus.subscribe(LiveState, TaskStatus, AgentSaid, SpeechPartial, SpeechFinal, ActionStarted, PastedTaken)
     listening = hearing = False
     now: dict[str, Any] = {"state": "off"}  # what it is doing, apart from hearing
     utterance, first, last, acted = -1, 0.0, 0.0, 0.0  # the request being timed (first 0: none)
@@ -342,7 +358,7 @@ async def _report(rt: LiveRuntime) -> None:
     def state(ended: str = "", **msg: Any) -> None:
         nonlocal now, hearing
         now, hearing = msg, False
-        emit(t="state", **msg, **({"ended": ended} if ended else {}))
+        emit(t="state", **msg, mic=listening, **({"ended": ended} if ended else {}))
 
     while True:
         try:
@@ -361,6 +377,8 @@ async def _report(rt: LiveRuntime) -> None:
                 state(state="confirm", text=ev.message[:120])
             else:
                 state(ev.state, state="listening" if listening else "off", text=ev.message[:160])
+        elif isinstance(ev, PastedTaken):
+            emit(t="pasted")
         elif isinstance(ev, AgentSaid):
             emit(t="said", text=ev.text[:200])
         elif isinstance(ev, SpeechPartial):
@@ -371,7 +389,7 @@ async def _report(rt: LiveRuntime) -> None:
                 first = ev.at_ms if now["state"] == "listening" else 0.0
             if not hearing:
                 hearing = True
-                emit(t="state", state="hearing")
+                emit(t="state", state="hearing", mic=True)
         elif isinstance(ev, SpeechFinal):
             if hearing:
                 state(**now)

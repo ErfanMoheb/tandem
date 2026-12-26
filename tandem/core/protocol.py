@@ -4,7 +4,7 @@ Grammar (case-insensitive verbs):
 
     click <target>                 double_click <target>       right_click <target>
     move <target>                  drag <target> to <target>
-    scroll <up|down|left|right> [<n>] [on <target>]
+    scroll <up|down|left|right> [<n> | nonstop] [on <target>]
     type "<text>" [into <target>]
     key <combo>                    e.g. key cmd+shift+t, key enter
     open "<app name or url>"
@@ -121,12 +121,16 @@ def parse_line(line: str) -> Action | None:
         if rest and rest[0].isdigit():
             amount = int(rest[0])
             rest = rest[1:]
+        nonstop = bool(rest) and rest[0].lower() == "nonstop"
+        if nonstop:
+            amount, rest = 1, rest[1:]
         target = None
         if rest:
             if len(rest) != 2 or rest[0].lower() != "on":
                 raise ParseError(f"use: scroll <dir> [n] [on <target>]: {raw}")
             target = parse_target(rest[1])
-        return Action(ActionKind.SCROLL, target=target, direction=direction, amount=amount, raw=raw)
+        return Action(ActionKind.SCROLL, target=target, direction=direction, amount=amount, raw=raw,
+                      shape="nonstop" if nonstop else "")
 
     if verb == "type":
         if not args:
@@ -205,6 +209,18 @@ def parse_line(line: str) -> Action | None:
         if not name.strip():
             raise ParseError(f'use: profile "<Chrome profile name>": {raw}')
         return Action(ActionKind.OPEN, text=CHROME_PROFILE + name.strip(), raw=raw)
+
+    if verb == "files":
+        # files "budget 2026"   |   files "invoice pdf" in "~/Downloads"   |   files in "~/Downloads"
+        rest = list(args)
+        folder = ""
+        if len(rest) >= 2 and rest[-2].lower() == "in":
+            folder = _unquote(rest[-1]) or rest[-1]
+            rest = rest[:-2]
+        words = " ".join(_unquote(a) or a for a in rest if a not in ('""', "''")).strip()
+        if not words and not folder:
+            raise ParseError(f'use: files "<words in its name>" [in "<folder>"]: {raw}')
+        return Action(ActionKind.FILES, text=words, shape=folder, raw=raw)
 
     if verb == "find":
         text = " ".join(args)
@@ -371,7 +387,7 @@ def format_action(a: Action) -> str:
     if k == ActionKind.DRAG:
         return f"drag {format_target(a.target)} to {format_target(a.to)}"  # type: ignore[arg-type]
     if k == ActionKind.SCROLL:
-        s = f"scroll {a.direction} {a.amount}"
+        s = f"scroll {a.direction} {a.shape or a.amount}"
         return s + (f" on {format_target(a.target)}" if a.target else "")
     if k == ActionKind.TYPE:
         s = f"type {json.dumps(a.text)}"
@@ -388,6 +404,9 @@ def format_action(a: Action) -> str:
         return f"show {format_target(a.target)} {json.dumps(a.text)}" if a.target else f"show {json.dumps(a.text)}"
     if k == ActionKind.FIND:
         return f"find {json.dumps(a.text)}"
+    if k == ActionKind.FILES:
+        return "files" + (f" {json.dumps(a.text, ensure_ascii=False)}" if a.text else "") \
+            + (f" in {json.dumps(a.shape, ensure_ascii=False)}" if a.shape else "")
     if k in (ActionKind.FACES, ActionKind.IGNORE):
         return k.value
     if k in (ActionKind.REMEMBER, ActionKind.FORGET):

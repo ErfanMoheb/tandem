@@ -248,6 +248,19 @@ final class SettingsModel: ObservableObject {
         set { change("rest", newValue) }
     }
 
+    /// How they want things done, in their words: the AI gets it with every request.
+    var instructions: String {
+        get { services.defaults.string(forKey: "instructions") ?? "" }
+        set { change("instructions", String(newValue.trimmed.prefix(Self.instructionsLimit))) }
+    }
+    static let instructionsLimit = 2000  // (as in tandem/decide/runner.py)
+
+    /// What Soniox is told to expect.
+    var languages: String {
+        get { services.defaults.string(forKey: "languages") ?? Core.languagesDefault }
+        set { change("languages", newValue) }
+    }
+
     var screenNames: Bool {
         get { services.defaults.bool(forKey: "screenHints") }
         set { change("screenHints", newValue) }
@@ -330,7 +343,7 @@ struct SettingsView: View {
                     case .general: GeneralPane(model: model)
                     case .ai: AIPane(model: model)
                     case .hearing: HearingPane(model: model)
-                    case .memory: MemoryPane(store: model.memory)
+                    case .memory: MemoryPane(store: model.memory, model: model)
                     case .permissions: PermissionsPane(model: model)
                     }
                 }
@@ -616,6 +629,15 @@ private struct HearingPane: View {
             ? "While I’m listening, Soniox gets your microphone audio, the names of your installed apps and the words in your list below."
             : "Your voice stays on this Mac. Only the words go to your AI. If I often get your words wrong, or you speak Persian, choose Soniox.")
         RowGroup {
+            if soniox {
+                SettingRow(title: "I speak", subtitle: "With an accent, one language alone is heard best") {
+                    Picker("I speak", selection: Binding(get: { model.languages }, set: { model.languages = $0 })) {
+                        ForEach(Core.languages, id: \.1) { Text($0.0).tag($0.1) }
+                    }
+                    .labelsHidden().fixedSize()
+                }
+                Hairline()
+            }
             SettingRow(title: "Microphone", subtitle: model.services.microphone()) {
                 Button("Change…") { model.services.open(Services.soundInputPage) }.buttonStyle(PillButton(height: 28))
                     .accessibilityLabel("Change the microphone")

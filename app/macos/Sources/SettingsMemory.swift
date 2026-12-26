@@ -96,13 +96,49 @@ final class MemoryStore: ObservableObject {
     }
 }
 
+/// What they always want, written once: "Use Apple Mail for email. Answer me in Persian."
+struct InstructionsBox: View {
+    @ObservedObject var model: SettingsModel
+    @State private var draft = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("How I should do things").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+            ZStack(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text("For example: Use Apple Mail for email. My work files are in Documents. Answer me in Persian.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.text2).padding(.leading, 5)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                TextEditor(text: $draft).font(.system(size: 13)).scrollContentBackground(.hidden)
+                    .accessibilityLabel("How I should do things")
+            }
+            .padding(.horizontal, 8).padding(.vertical, 8).frame(height: 76)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.group))
+            HStack(spacing: 8) {
+                Text("I follow it in every request, and send it to the AI with each one.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Save") { model.instructions = draft; draft = model.instructions }
+                    .buttonStyle(PillButton()).disabled(draft.trimmed == model.instructions)
+                    .opacity(draft.trimmed == model.instructions ? 0.5 : 1)
+            }
+            .padding(.horizontal, 4)
+        }
+        .onAppear { draft = model.instructions }
+    }
+}
+
 struct MemoryPane: View {
     @ObservedObject var store: MemoryStore
+    let model: SettingsModel
     @State private var asking = false
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            InstructionsBox(model: model)
             if store.unreadable {
                 Text("I can’t read my notes about you. The file may have been changed by hand.")
                     .font(.system(size: 13)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
@@ -117,7 +153,7 @@ struct MemoryPane: View {
                         .fixedSize(horizontal: false, vertical: true).frame(width: 320)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 70)
+                .padding(.top, 24)
             } else {
                 ForEach(MemoryStore.groups, id: \.0) { kind, title in
                     let mine = store.items.filter { $0.kind == kind }

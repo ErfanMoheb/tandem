@@ -39,6 +39,7 @@ _NOT_HERE = {
     ActionKind.DONE: "done: just tell your user you are finished",
     ActionKind.REMEMBER: "remember: there is no Tandem memory in this mode",
     ActionKind.FORGET: "forget: there is no Tandem memory in this mode",
+    ActionKind.FILES: "files: look for files with your own tools",
     ActionKind.IGNORE: "ignore: nothing to ignore here",
 }
 

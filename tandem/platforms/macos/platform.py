@@ -251,6 +251,11 @@ class MacPlatform(Platform):
 
         return search_snapshot(await asyncio.to_thread(deep), query, limit=limit)
 
+    async def find_files(self, query: str, folder: str = "", limit: int = 10) -> list[str]:
+        from .files import find_files
+
+        return await asyncio.to_thread(find_files, query, folder, limit)
+
     async def find_faces(self) -> list[Rect]:
         """Faces on the main display, in screen points, left to right (Vision, on this Mac)."""
         from .vision import detect_faces
