@@ -91,6 +91,12 @@ and open the newest mail", and press Return. It works with the microphone off. P
 and it goes with your next request, written or spoken: paste a letter, then say "answer this kindly".
 What you write and what you say are one conversation.
 
+**Keep scrolling.** "Keep scrolling" or "scroll down slowly" goes on by itself; "faster" and "slower"
+change its pace, and stop, or whatever you ask next, ends it.
+
+**How you like it done.** Settings > Memory has a field for what you always want, such as "Use Apple Mail
+for email". It goes to the AI with every request.
+
 **It finds your files.** "Open my CV" and "attach the report I finished yesterday" look the file up with
 Spotlight, on your Mac; the names it finds go to your AI.
 
